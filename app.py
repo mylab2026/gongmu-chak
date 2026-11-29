@@ -5814,7 +5814,9 @@ def history_archive(pid):
     return result
 
 
-SUPPORT_FILE_LINES=400
+# 2026-11-29 학내 챗봇(SNU AI Chat) 실측: 붙여넣기 22만 자도 입력칸에 그대로 들어가고, 가짜 3,928개(12만 자)를 보내자
+# 마지막 파일·개수를 모두 맞혔으며 사용량 표시 9%. → 이동 경로를 파일 이름까지 모두 붙이고, 30만 자를 넘으면 뒤는 개수로 줄인다.
+SUPPORT_CHARS=300000
 SUPPORT_STOP=re.compile(r'(?:은|는|이|가|을|를|에|에서|으로|로|도|만|과|와|의|요|이요|인데|는데|해줘|줘|어디|있어|없어|갔어|갔는지|됐어|됐는지)$')
 
 
@@ -5848,8 +5850,8 @@ def support_history(pid, question=''):
             related.append((score,len(related),line))
     related=[line for _,_,line in sorted(related,key=lambda x:(-x[0][0],-x[0][1],x[1]))[:12]]
     # 이 사업의 문서 정리 이력 전체(오래된 회차부터). 2026-11-29 LIM: 폴더별 개수만으로는 챗봇이 문서 위치를 알 수 없다.
-    # 회차마다 옮긴 폴더별로 '파일 이름 ← 원래 폴더'를 모두 적는다(보류는 정리할 문서 모음으로). 너무 많으면 뒤를 줄인다.
-    timeline=[];budget=SUPPORT_FILE_LINES
+    # 회차마다 '[원래 폴더 → 옮긴 폴더] N개: 파일 이름들'을 모두 적는다(보류는 정리할 문서 모음으로). 너무 많으면 뒤를 개수로 줄인다.
+    timeline=[];budget=SUPPORT_CHARS;cut=False
     states=history_runs(pid);undoable={r['id'] for r in states if r['canUndo']};waiting={r['id'] for r in states if r['waitNewer']}
     for number,journal in enumerate(reversed(run_journals(pid)),1):
         entries=[e for e in journal.get('entries',[]) if e.get('kind')!='directory' and e.get('status') in ('moved','restored','undo-blocked')]
@@ -5866,8 +5868,8 @@ def support_history(pid, question=''):
         stages=collections.Counter(PurePosixPath(e['destination']).parts[0] for e in entries if e.get('destination'))
         if len(stages)>1:
             timeline.append('   대분류별: '+', '.join(k+' '+str(v)+'개' for k,v in sorted(stages.items())))
-        # 2026-11-29 LIM(63동 3,928개): 파일마다 한 줄은 너무 길고 정작 질문한 부분(시공단계)이 잘렸다.
-        # '원래 폴더 → 옮긴 폴더 (N개)' 짝으로 줄이고, 파일이 하나뿐이면 이름도 적는다. 질문 단어가 들어간 짝을 먼저 적는다.
+        # 2026-11-29 LIM(63동 3,928개): '챗봇에 이동경로가 다 전달 안 되면 어찌 도와주겠어' → 같은 '원래 폴더 → 옮긴 폴더' 짝끼리 묶어
+        # 파일 이름을 모두 적는다(경로 반복을 없애 길이를 절반 이하로). 질문 단어가 들어간 짝을 먼저. 너무 길면 남은 짝은 개수로만.
         pairs=collections.OrderedDict()
         for e in entries:
             source=PurePosixPath(e.get('source') or '')
@@ -5879,13 +5881,18 @@ def support_history(pid, question=''):
         hit=lambda key:any(w in (key[0]+' '+key[1]).lower() for w in words)
         ordered=sorted(pairs.items(),key=lambda kv:(not hit(kv[0]),kv[0][1],kv[0][0]))
         for (src,dst),names in ordered:
-            if budget<=0:
-                break
-            timeline.append('   - '+src+' → '+(dst or '보류')+' : '+(names[0] if len(names)==1 else str(len(names))+'개'))
-            budget-=1
-        if budget<=0:
-            timeline.append('   ※ 기록이 많아 나머지 폴더는 생략했습니다. 필요하면 폴더나 파일 이름을 넣어 다시 물어보세요(그 부분을 먼저 보여 줍니다).')
-            break
+            full='   ['+src+' → '+(dst or '보류')+'] '+str(len(names))+'개: '+' | '.join(sorted(names))
+            short='   ['+src+' → '+(dst or '보류')+'] '+str(len(names))+'개'
+            line=full if len(full)<=budget else short
+            if len(line)>budget:
+                cut=True;break
+            if line is short:
+                cut=True
+            timeline.append(line);budget-=len(line)+1
+        if budget<200:
+            cut=True;break
+    if cut:
+        timeline.append('   ※ 기록이 많아 일부 폴더는 파일 이름 없이 개수만 적거나 생략했습니다. 필요하면 폴더나 파일 이름을 넣어 다시 물어보세요(그 부분을 먼저 보여 줍니다).')
     return {'runs':runs,'related':related,'timeline':timeline,'project':project['name']}
 
 

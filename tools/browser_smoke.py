@@ -95,7 +95,9 @@ def main():
                     assert page.evaluate("window.__opened.length")==0  # 확인 전에는 열지 않는다
                     SUFFIX=chr(10)+'사용자 수정'
                     page.locator('#supportBrief').fill(brief+SUFFIX)
-                    page.locator('#supportSend').click();expect(page.locator('#supportConfirm')).to_be_hidden()
+                    page.evaluate("window.__order=[];const w=navigator.clipboard.writeText.bind(navigator.clipboard);navigator.clipboard.writeText=t=>{window.__order.push('copy');return w(t);};const o=window.open;window.open=(u)=>{window.__order.push('open');return o(u);};0")
+                    page.locator('#supportSend').click();expect(page.locator('#supportRecopy')).to_be_visible()
+                    assert page.evaluate("window.__order")==['copy','open'],page.evaluate("window.__order")  # 복사를 먼저 끝내고 챗봇 창을 연다
                     opened=page.evaluate("window.__opened")
                     assert len(opened)==1 and opened[0].startswith('https://aichat.snu.ac.kr/dashboard/chat/33601?prefill='), opened
                     from urllib.parse import urlsplit,parse_qs
@@ -422,10 +424,10 @@ def main():
                     page.locator('#supportQuestion').fill('현장 사진1.jpg 파일이 어디로 갔어?')
                     page.locator('#supportAsk').click();expect(page.locator('#supportConfirm')).to_be_visible()
                     brief=page.locator('#supportBrief').input_value()
-                    assert '[이 사업의 문서 정리 이력]' in brief and '1) ' in brief and '되돌림: 이 회차 파일은 지금' in brief and '[질문과 관련된 파일 기록]' in brief and '   - 1 공통/14 타기관 협의자료/260327 캠퍼스 관리과 메일 → ' in brief and '대분류별: ' in brief and '- 현장 사진1.jpg:' in brief, brief
+                    assert '[이 사업의 문서 정리 이력]' in brief and '1) ' in brief and '되돌림: 이 회차 파일은 지금' in brief and '[질문과 관련된 파일 기록]' in brief and '   [1 공통/14 타기관 협의자료/260327 캠퍼스 관리과 메일 → ' in brief and '대분류별: ' in brief and '- 현장 사진1.jpg:' in brief, brief
                     assert '[현재 파일 위치]' not in brief and str(move_root) not in brief
                     expect(page.locator('#supportMessage')).to_contain_text('자동으로 붙였습니다')
-                    page.locator('#supportSend').click()
+                    page.locator('#supportSend').click();expect(page.locator('#supportRecopy')).to_be_visible()  # 복사를 끝낸 뒤 연다
                     from urllib.parse import urlsplit,parse_qs
                     first=page.evaluate("window.__opened")[0]
                     sent=parse_qs(urlsplit(first).query).get('prefill',[''])[0]
