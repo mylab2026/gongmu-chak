@@ -733,10 +733,10 @@ class FileOperations(unittest.TestCase):
                              for p in (gateway.call_args_list[1][0][0][1]['content'] if len(gateway.call_args_list) > 1 and isinstance(gateway.call_args_list[1][0][0][1]['content'], list) else [])))
 
     def test_continue_photo_search_looks_at_the_rest_in_rounds_and_finds_all(self):
-        # 2026-11-29 LIM: '게시판' 사진을 찾긴 하는데 빠뜨린 게 많다 — 1차는 사진 12장만 본다. 계속 찾기로 나머지를 차수별로.
+        # 2026-11-29 LIM: '게시판' 사진을 찾긴 하는데 빠뜨린 게 많다 — 1차가 사진 12장만 봤다. 이제 1차 60장(20장×3 동시), 계속 찾기로 나머지.
         from PIL import Image
         boards = set()
-        for n in range(40):
+        for n in range(100):
             name = f'IMG_{n:03d}.jpg'; path = self.root / '사진' / name; path.parent.mkdir(parents=True, exist_ok=True)
             Image.new('RGB', (64, 48), 'white').save(path, 'JPEG'); os.utime(path, ns=(10**18 + n * 10**9, 10**18 + n * 10**9))
             if n % 7 == 0: boards.add(name)
@@ -752,15 +752,15 @@ class FileOperations(unittest.TestCase):
         with patch.object(app, 'gateway', side_effect=fake):
             first = app.search_ai(self.project['id'], '게시판 사진 찾아줘')
             found = {p['name'] for p in first['ai']['picks']}
-            self.assertEqual(first['ai']['photosSeen'], 12); self.assertEqual(first['ai']['photosRemaining'], 28)
+            self.assertEqual(first['ai']['photosSeen'], 60); self.assertEqual(first['ai']['photosRemaining'], 40)
             rounds = 0
             while True:
                 more = app.dispatch('/search-photos-more', {'id': self.project['id'], 'query': '게시판 사진 찾아줘', 'plan': first['ai']['plan']})
                 rounds += 1; found |= {p['name'] for p in more['picks']}
-                self.assertLessEqual(more['seen'], 36)
+                self.assertLessEqual(more['seen'], 60)
                 if not more['remaining']:
                     break
-        self.assertEqual(rounds, 1)  # 남은 28장은 한 번(12+12+4장, 동시 3묶음)에
+        self.assertEqual(rounds, 1)  # 남은 40장은 한 번(20+20장 동시)에
         self.assertEqual(found, boards)  # 빠뜨린 사진 없이 모두
         self.assertEqual({r['name'] for r in app.search_files(self.project['id'], '게시판')['results']}, boards)  # 이제 키워드로도
 

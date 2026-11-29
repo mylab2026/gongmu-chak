@@ -26,7 +26,7 @@ finder.innerHTML='<button id="finderBack">뒤로가기</button><h1>문서 어디
 +'<p class="muted">파일명·폴더 이름·문서 앞부분에서 단어를 찾습니다. ‘사진’·‘도면’은 그 종류의 파일도 찾습니다.</p></div>'
 +'<div class="card finder-ask"><label for="finderAsk">AI에게 물어보기 <span class="pill">문장으로 자세히</span></label>'
 +'<textarea id="finderAsk" rows="3" placeholder="예: 11월에 받은 학생회관 누수 관련 현장 사진이랑 보수 요청 공문 찾아줘"></textarea>'
-+'<div class="row"><button class="primary" id="finderAI">AI로 찾기</button><span class="muted">사진은 한 번에 12장씩 봅니다 · 기간·장소·종류를 자세히 적을수록 빨리 찾아요</span></div></div></div>'
++'<div class="row"><button class="primary" id="finderAI">AI로 찾기</button><span class="muted">사진은 한 번에 60장씩 보고, 남으면 ‘계속 찾기’로 더 봅니다 · 기간·장소·종류를 자세히 적을수록 빨리 찾아요</span></div></div></div>'
 +'<div id="finderAIResults"></div><div id="finderResults"></div>';
 $('#home').after(finder);$('#finderBack').onclick=()=>goHome();
 const finderBaseShow=show;show=function(step){finder.hidden=true;return finderBaseShow(step);};
@@ -57,14 +57,14 @@ function finderRender(result){const terms=result.terms||[];Finder.last=result;
  $$('[data-reveal-file]').forEach(b=>b.onclick=()=>task('폴더 여는 중…',()=>api('/open',{id:$('#finderProject').value,relative:b.dataset.revealFile,reveal:true})));
  $$('[data-download-file]').forEach(b=>b.onclick=()=>task('파일 내려받는 중…',()=>finderDownload(b.dataset.downloadFile,b.dataset.downloadName)));
  bindPhotoRounds();finderThumbs();}
-/* 2026-11-29 LIM: 사진 찾기가 빠뜨림 — AI는 한 번에 사진 12장만 본다. '계속 찾기'로 아직 안 본 사진을 더 보고, 차수별로 찾은 결과를 쌓아 보여 준다. */
+/* 2026-11-29 LIM: 사진 찾기가 빠뜨림 — AI가 한 번에 사진 12장만 봤다(0.11.10부터 60장). '계속 찾기'로 아직 안 본 사진을 더 보고, 차수별로 찾은 결과를 쌓아 보여 준다. */
 function photoRoundsHtml(){const rounds=Finder.rounds||[],left=Finder.remaining||0;if(!rounds.length&&!left)return '';
- const pace=Finder.pace||{},batch=Math.min(left,36),sec=Math.round((pace.callSeconds||20)*1.3);
+ const pace=Finder.pace||{},batch=Math.min(left,60),sec=Math.round((pace.callSeconds||20)*1.3);
  return rounds.map(r=>'<div class="card finder-round"><strong>AI 추천 · '+r.n+'차 · 사진 '+r.seen+'장 확인</strong>'+(r.picks.length?r.picks.map(p=>finderCard(p,[],true)).join(''):'<p class="muted">이번 차수에는 맞는 사진이 없었습니다.</p>')+(r.failed?'<p class="warn">'+r.failed+'묶음은 AI 응답을 받지 못했습니다. 계속 찾기에서 다시 봅니다.</p>':'')+'</div>').join('')
   +(left?'<div class="card finder-more-photos"><p><b>아직 AI가 보지 않은 사진 '+left+'장</b> · 찾은 사진은 위에 차수별로 쌓입니다.</p><button class="primary" id="finderPhotoMore">계속 찾기 (다음 '+batch+'장, 약 '+sec+'초)</button></div>':(rounds.length?'<p class="muted">이 사업의 사진을 모두 AI가 보았습니다. 이제 키워드 찾기로도 사진 설명을 찾을 수 있습니다.</p>':''));}
 function bindPhotoRounds(){const more=$('#finderPhotoMore');if(!more)return;more.onclick=()=>task('남은 사진을 AI가 보는 중…',async()=>{
   if(!Finder.pace)Finder.pace=await api('/ai-speed',{}).catch(()=>({}));const expect=Math.round((Finder.pace.callSeconds||20)*1.3),began=Date.now();
-  const tick=()=>{const elapsed=(Date.now()-began)/1000;busyProgress({text:'남은 사진을 AI가 보는 중…',detail:'예상 대기 시간: 약 '+busyTime(expect)+' (사진 12장씩 3묶음 동시)',elapsed,remaining:Math.max(0,expect-elapsed)});};tick();const timer=setInterval(tick,1000);
+  const tick=()=>{const elapsed=(Date.now()-began)/1000;busyProgress({text:'남은 사진을 AI가 보는 중…',detail:'예상 대기 시간: 약 '+busyTime(expect)+' (사진 20장씩 3묶음 동시)',elapsed,remaining:Math.max(0,expect-elapsed)});};tick();const timer=setInterval(tick,1000);
   try{const r=await api('/search-photos-more',{id:$('#finderProject').value,query:Finder.query,plan:Finder.plan});
    Finder.rounds.push({n:Finder.rounds.length+2,picks:r.picks,seen:r.seen,failed:r.failed});Finder.remaining=r.remaining;
    finderRender({...Finder.last,moreRound:true});const last=$$('.finder-round').pop();last?.scrollIntoView?.({block:'start',behavior:'smooth'});}
@@ -77,7 +77,7 @@ $('#finderReindex').onclick=()=>task('문서 색인 중…',finderIndex);
 function finderInput(){if(!$('#finderProject').value)throw Error('사업을 먼저 선택해주세요.');const query=$('#finderQuery').value.trim();if(!query)throw Error('찾을 문서의 이름이나 내용을 입력해주세요.');return query;}
 $('#finderSearch').onclick=()=>task('문서 찾는 중…',async()=>{const query=finderInput();finderRender(await api('/search',{id:$('#finderProject').value,query}));});
 $('#finderQuery').addEventListener('keydown',event=>{if(event.key==='Enter')$('#finderSearch').click();});
-function finderAskRun(confirmFirst){return task('AI로 찾는 중…',async()=>{if(!$('#finderProject').value)throw Error('사업을 먼저 선택해주세요.');const query=$('#finderAsk').value.trim();if(!query)throw Error('AI에게 물어볼 내용을 문장으로 적어주세요. 예: 11월 누수 현장 사진 찾아줘');if(!S.status.configured)throw Error('AI 연결 설정에서 API 키와 모델을 먼저 등록해주세요.');if(confirmFirst&&!await ask('AI로 찾을까요?','AI는 최대 2번 씁니다. 사진은 한 번에 12장씩 봅니다. 기간·장소·문서 종류를 자세히 적을수록 더 빨리 찾습니다.'))return;const pace=await api('/ai-speed',{}).catch(()=>null),expect=Math.round((pace?.callSeconds||20)*2),began=Date.now();
- const tick=()=>{const elapsed=(Date.now()-began)/1000;busyProgress({text:'AI로 찾는 중…',detail:'예상 대기 시간: 약 '+busyTime(expect)+' (AI 최대 2번'+(/사진|현장|게시판|촬영/.test(query)?', 사진은 12장씩':'')+')',elapsed,remaining:Math.max(0,expect-elapsed),note:elapsed>expect?'예상보다 오래 걸리고 있습니다. 학내 AI 응답을 기다리는 중입니다.':''});};
+function finderAskRun(confirmFirst){return task('AI로 찾는 중…',async()=>{if(!$('#finderProject').value)throw Error('사업을 먼저 선택해주세요.');const query=$('#finderAsk').value.trim();if(!query)throw Error('AI에게 물어볼 내용을 문장으로 적어주세요. 예: 11월 누수 현장 사진 찾아줘');if(!S.status.configured)throw Error('AI 연결 설정에서 API 키와 모델을 먼저 등록해주세요.');if(confirmFirst&&!await ask('AI로 찾을까요?','AI는 문서를 찾을 때 2번, 사진을 찾을 때는 사진 20장 묶음까지 최대 4번 씁니다. 사진은 한 번에 60장씩 보고, 남으면 ‘계속 찾기’로 더 봅니다. 기간·장소·문서 종류를 자세히 적을수록 더 빨리 찾습니다.'))return;const pace=await api('/ai-speed',{}).catch(()=>null),expect=Math.round((pace?.callSeconds||20)*2),began=Date.now();
+ const tick=()=>{const elapsed=(Date.now()-began)/1000;busyProgress({text:'AI로 찾는 중…',detail:'예상 대기 시간: 약 '+busyTime(expect)+' (AI 최대 '+(/사진|현장|게시판|촬영/.test(query)?'4번, 사진 60장':'2번')+')',elapsed,remaining:Math.max(0,expect-elapsed),note:elapsed>expect?'예상보다 오래 걸리고 있습니다. 학내 AI 응답을 기다리는 중입니다.':''});};
  tick();const timer=setInterval(tick,1000);try{finderRender(await api('/search-ai',{id:$('#finderProject').value,query}));}finally{clearInterval(timer);busyProgress(null);}});}
 $('#finderAI').onclick=()=>finderAskRun(true);
