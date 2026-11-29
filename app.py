@@ -2475,7 +2475,7 @@ def round_label(siblings,n):
     return f'{n} '+re.sub(r'\d+차',f'{n}차',sample,count=1)
 
 
-def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
+def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None,covers=None):
     """Inside one contract branch, map the user's own folders to the standard child.
     Returns (target, tail, why, status, unit). unit: parts index of the source folder that decided (or None).
 
@@ -2560,6 +2560,12 @@ def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
     def meaningful(part):
         value=semantic_label(part)
         return not (len(value)<2 or value in GENERIC_LABELS or value in BRANCH_SELF_WORDS or unit_matches(part,branch))
+    def event_bundle(k):
+        # 날짜로 시작하는 업무 폴더('260303 현장 협의')에 사진이 아닌 문서(갑지)가 바로 들어 있으면 하나의 업무 묶음이다.
+        part=rest[k]
+        if not DATE_FOLDER.match(part) or not re.sub(r'^[\d.\-_\s]+','',part).strip():
+            return False
+        return '/'.join(parts[:base+k+1]) in (covers or ())
     first=next((k for k,part in enumerate(rest) if meaningful(part)),None)
     if first is not None:
         head=rest[first]
@@ -2625,6 +2631,8 @@ def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
             break
         if any(meaningful(x) and '사진' not in semantic_label(x) and not DATE_FOLDER.match(x) for x in rest[start:j]):
             break
+        if any(event_bundle(k) for k in range(start,j)):
+            break  # 2026-11-29(LIM): '260303 현장 협의/회의록 + 사진' — 갑지가 있는 날짜 업무 폴더의 사진은 그 묶음을 따른다.
         phase='공사전' if re.search(r'공사전|착공전',value) else '공사후' if re.search(r'준공|공사후|완료',value) else ''
         if not phase:
             later='/'.join(rest[j+1:])
@@ -2642,12 +2650,17 @@ def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
         if not target:
             continue
         if semantic_label(PurePosixPath(target).name) in ('기타공문','회의및협의기록'):
+            if j==start and event_bundle(j):
+                found=(target,j);break  # 갑지가 있는 날짜 회의 묶음: 안쪽 '사진' 폴더 이름으로 쪼개지 않는다.
             broad=broad or (target,j);continue
         found=(target,j);break
     found=found or broad
     if found:
         target,j=found
         tail=rest[j+1:]
+        if j==start and event_bundle(j):
+            # 바깥 업무 폴더 없이 가지 바로 아래 놓인 날짜 업무 묶음은 폴더 이름째(갑지와 사진 폴더가 한 폴더에) 들어가고 그 칸의 A·B·C 이름을 받는다.
+            return target,'/'.join(rest[j:]),rest[j]+' → '+PurePosixPath(target).name+' (묶음째)','unit',base+j
         # '완수계' → '완수계 공문 및 검사 조서'처럼 같은 말로 시작하는 하위 폴더가 하나면 그 안으로.
         kids=[p for p in children if str(PurePosixPath(p).parent)==target]
         word=semantic_label(rest[j])
@@ -2744,6 +2757,8 @@ def map_scoped(project,rows,paths,inbox=INBOX):
     2026-11-27: 사용자 업무 묶음(표준 항목이 섞이지 않은 폴더)은 묶음째 한 곳으로 보내거나 묶음째 보류한다."""
     branches=set(contract_branches(paths))
     inventory=source_inventory(rows,inbox)
+    # 갑지(사진이 아닌 문서)가 바로 들어 있는 원래 폴더. 정리할 문서 모음 안의 파일도 센다(source_parts 기준).
+    covers={'/'.join(source_parts(r,inbox)) for r in rows if r.get('kind')!='directory' and Path(r['name']).suffix.lower() not in IMAGE_SUFFIXES}
     aliases=contract_aliases(project,paths)
     variants=collections.defaultdict(set)
     decided=[]
@@ -2759,7 +2774,7 @@ def map_scoped(project,rows,paths,inbox=INBOX):
         contractish=bool(re.search(r'계약서|원인행위|계약변경|변경계약',row['name']) and Path(row['name']).suffix.lower() in CONTRACT_FORMATS)
         key=(tuple(parts),contractish)
         if key not in memo:
-            memo[key]=scoped_target(paths,parts,row['name'],inventory,aliases,memo)
+            memo[key]=scoped_target(paths,parts,row['name'],inventory,aliases,memo,covers)
         target,tail,why,status,unit=memo[key]
         if not status:
             continue
@@ -4330,6 +4345,11 @@ def retarget_many(plan_id, row_ids, destination, keep_folder=''):
     unit = PurePosixPath(keep_folder).parts if keep_folder else ()
     if unit and all(x[:len(unit)] == unit for x in parents):
         common = len(unit) - 1  # 묶음으로 옮길 때는 원래 폴더 이름을 하위 폴더로 유지한다
+    elif not unit and common and len(set(parents)) > 1 and any(len(x) == common for x in parents):
+        # 2026-11-29(LIM): 갑지(조치결과.xlsx)와 그 아래 '사진' 폴더를 함께 골라 옮기면 갑지만 낱개로, 사진 폴더만 'A 사진'으로
+        # 흩어졌다. 공통 폴더 바로 아래 파일과 하위 폴더가 함께 선택되면 하나의 묶음이므로 공통 폴더 이름(PUNCH LIST)째 옮긴다.
+        common -= 1
+        unit = parents[0][:common + 1]
     for row, parent in zip(rows, parents):
         row.update(change)
         release_bundle_hold(row)

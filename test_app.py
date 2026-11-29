@@ -933,8 +933,21 @@ class FileOperations(unittest.TestCase):
         plan = self.plan()
         rows = {r['name']: r for r in plan['rows']}
         app.retarget_many(plan['id'], [rows['a.pdf']['id'], rows['b.pdf']['id']], '1 공통/1 품의서')
-        self.assertNotIn('keepSub', rows['a.pdf'])
-        self.assertEqual(rows['b.pdf']['keepSub'], 'A 첨부')
+        # 2026-11-29(LIM): 갑지(a.pdf)와 그 아래 첨부 폴더를 함께 고르면 원래 폴더째 하나로 묶는다.
+        self.assertRegex(rows['a.pdf']['keepSub'], r'^(?:[A-Z] )?최초 품의$')
+        self.assertRegex(rows['b.pdf']['keepSub'], r'^(?:[A-Z] )?최초 품의/첨부$')
+
+    def test_multi_select_sibling_folders_still_split_by_folder(self):
+        tree = [{'label': app.INBOX}, {'label': '1 공통', 'children': [{'label': '1 품의서'}]}]
+        self.project = app.save_project({'id': self.project['id'], 'name': '시험 사업', 'tree': tree})
+        base = self.root / app.INBOX / '자재승인'
+        for name in ('바닥재', '타일'):
+            (base / name).mkdir(parents=True); (base / name / (name + '.pdf')).write_bytes(name.encode())
+        plan = self.plan()
+        rows = {r['name']: r for r in plan['rows']}
+        app.retarget_many(plan['id'], [rows['바닥재.pdf']['id'], rows['타일.pdf']['id']], '1 공통/1 품의서')
+        self.assertRegex(rows['바닥재.pdf']['keepSub'], r'^(?:[A-Z] )?바닥재$')
+        self.assertRegex(rows['타일.pdf']['keepSub'], r'^(?:[A-Z] )?타일$')
 
 
 if __name__ == '__main__':

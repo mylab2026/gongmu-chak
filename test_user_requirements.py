@@ -647,4 +647,63 @@ class DemoContractReading(unittest.TestCase):
         self.assertIn('DEMO Construction',app.pdf_text_layer(pdf,[0]))
 
 
+class CoverAndPhotoFolderStayTogether(unittest.TestCase):
+    """2026-11-29 LIM: 갑지(조치결과.xlsx)와 그 아래 사진 폴더를 함께 골라 회의 및 협의기록으로 옮겼더니
+    갑지는 낱개로, 사진은 'A 사진'으로 흩어졌다. 원래 폴더(PUNCH LIST) 하나에 갑지와 사진 폴더가 함께 들어가야 한다."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.base=Path(self.temp.name)
+        self.root=self.base/'사업';self.root.mkdir();data=self.base/'data';data.mkdir()
+        self.patcher=patch.object(app,'DATA',data);self.patcher.start()
+        self.gateway=patch.object(app,'gateway',side_effect=AssertionError('no AI in tests'));self.gateway.start()
+        app.SELECTIONS.clear();app.PLANS.clear();app.SELECTIONS['punch']=str(self.root)
+        import copy
+        tree=[{'label':app.INBOX}]+copy.deepcopy(app.TEMPLATES['planning'])  # 실제 표준 트리(합성 파일만 사용)
+        self.project=app.save_project({'selection':'punch','name':'갑지 사진 묶음','tree':tree},False)
+        base=self.root/app.INBOX/'2. 시공단계/2. 공사/PUNCH LIST'
+        (base/'사진').mkdir(parents=True)
+        (base/'조치결과.xlsx').write_bytes(b'SYNTHETIC-XLSX');(base/'사진/20260226_102850.jpg').write_bytes(b'SYNTHETIC-JPG')
+        for other in ('자재승인/260227 바닥재 회신/회신 공문.pdf','준공/260520 준공서류/준공계.hwpx'):
+            q=base.parent/other;q.parent.mkdir(parents=True);q.write_bytes(b'OTHER')
+
+    def tearDown(self):self.gateway.stop();self.patcher.stop();self.temp.cleanup()
+
+    def files(self):
+        return {p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file() and '.gongmu-chak' not in p.parts}
+
+    def test_cover_and_photo_folder_move_as_one_bundle_and_undo(self):
+        before=self.files()
+        plan=app.make_plan(self.project['id'],False)
+        ids=[r['id'] for r in plan['rows'] if r.get('kind')!='directory' and '/PUNCH LIST/' in r['relative']]
+        target='4 시공단계/1 도급공사/6 회의 및 협의기록'
+        rows=app.retarget_many(plan['id'],ids,target)['rows']
+        journal=app.execute_all(plan['id'],[{'id':r['id'],'destination':r['destination']} for r in rows])
+        after=self.files()
+        moved={k:v for k,v in after.items() if k.startswith(target+'/')}
+        self.assertEqual(len(moved),2,after)
+        cover=next(k for k,v in moved.items() if v==b'SYNTHETIC-XLSX');photo=next(k for k,v in moved.items() if v==b'SYNTHETIC-JPG')
+        self.assertRegex(cover,r'/(?:[A-Z] )?PUNCH LIST/조치결과\.xlsx$')
+        self.assertEqual(photo,cover.rsplit('/',1)[0]+'/사진/20260226_102850.jpg')
+        self.assertFalse(any('/A 사진/' in k for k in after),after)
+        app.undo(journal['id'])
+        self.assertEqual(self.files(),before)
+
+    def test_dated_meeting_folder_keeps_photo_subfolder_and_plain_photos_go_to_photo(self):
+        # 갑지(회의록)가 있는 날짜 협의 폴더의 '사진' 하위 폴더는 그 묶음 안에, 사진만 있는 폴더는 대분류 사진으로.
+        base=self.root/app.INBOX/'2. 시공단계/2. 공사'
+        for rel,data in (('260303 현장 협의/회의록.hwpx',b'MINUTES'),('260303 현장 협의/사진/1.jpg',b'MEETING-PHOTO'),('260226 현장사진/2.jpg',b'PLAIN-PHOTO')):
+            q=base/rel;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(data)
+        before=self.files()
+        plan=app.make_plan(self.project['id'],False)
+        got={r['relative'].split('2. 공사/',1)[1]:app.effective_folder(r,r['destination']) for r in plan['rows'] if r.get('kind')!='directory' and '2. 공사/' in r['relative'] and r['destination']}
+        meeting='4 시공단계/1 도급공사/6 회의 및 협의기록'
+        self.assertRegex(got['260303 현장 협의/회의록.hwpx'],'^'+meeting+r'/(?:[A-Z] )?260303 현장 협의$')
+        self.assertEqual(got['260303 현장 협의/사진/1.jpg'],got['260303 현장 협의/회의록.hwpx']+'/사진')
+        self.assertTrue(got['260226 현장사진/2.jpg'].startswith('4 시공단계/1 도급공사/11 사진'),got)
+        journal=app.execute_all(plan['id'],[{'id':r['id'],'destination':r['destination']} for r in plan['rows'] if r['destination']])
+        moved=self.files()
+        self.assertEqual(moved[got['260303 현장 협의/사진/1.jpg'].replace(meeting,meeting,1)+'/1.jpg'],b'MEETING-PHOTO')
+        app.undo(journal['id'])
+        self.assertEqual(self.files(),before)
+
+
 if __name__=='__main__':unittest.main()
