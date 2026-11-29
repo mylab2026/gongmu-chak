@@ -3,7 +3,7 @@ import datetime
 import platform
 import re
 
-BUILD = '0.11.8-test / chatbot-support.1'
+BUILD = '0.11.9-test / chatbot-support.1'
 # SNU AI Chat 공무착착 챗봇. ?prefill= 은 입력칸만 채우고 보내지 않는다(?q= 는 바로 보내므로 쓰지 않는다).
 CHATBOT_URL = 'https://aichat.snu.ac.kr/dashboard/chat/33601'
 BRIEF_ERROR_LIMIT = 300
@@ -83,3 +83,22 @@ def make_brief(fields, category, *, project=None, model='', configured=False, ro
     if error:
         lines.append('- 오류 문구: ' + error)
     return redact('\n'.join(lines), roots=roots, secrets=secrets)
+
+
+def chat_text(payload, *, project=None, history=None, roots=(), secrets=()):
+    """2026-11-29 LIM: 챗봇 입력칸에 들어갈 내용. 질문 밑에 그 사업의 문서 정리 이력 전체를 붙인다.
+    파일 목록·폴더 구조 전체 같은 덜 필요한 정보는 넣지 않는다(질문과 관련된 파일 기록만)."""
+    question = str(payload.get('question') or '').strip()
+    lines = [question, '']
+    lines.append('[사업] ' + (project.get('name', '이름 없음') if project else '사업과 관계없는 문의') + ' · 공무착착 ' + BUILD.split(' /')[0])
+    error = ' '.join(str(payload.get('error') or '').split())
+    if error:
+        lines.append('[화면 오류] ' + (error[:BRIEF_ERROR_LIMIT] + '…' if len(error) > BRIEF_ERROR_LIMIT else error))
+    if project:
+        timeline = (history or {}).get('timeline') or []
+        lines += ['', '[이 사업의 문서 정리 이력]'] + (timeline or ['아직 공무착착으로 파일을 옮긴 기록이 없습니다.'])
+        related = (history or {}).get('related') or []
+        if related:
+            lines += ['', '[질문과 관련된 파일 기록]'] + related
+        lines += ['', '※ 경로는 사업 폴더 기준입니다. 공무착착 정리 기록이며 문서 본문은 포함하지 않았습니다.']
+    return redact('\n'.join(lines).strip(), roots=roots, secrets=secrets)

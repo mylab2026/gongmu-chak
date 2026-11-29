@@ -323,7 +323,7 @@ if(support){
 `;document.head.appendChild(chatStyle);
  const intro=support.querySelector('p:not(.muted):not(#supportMessage)');
  const title=support.querySelector('h2');title.insertAdjacentHTML('afterbegin',svg('help',24));
- if(intro){intro.className='chat-lead';intro.textContent='궁금한 점을 적고 ‘챗봇에 물어보기’를 누르세요. 지금 상황을 짧게 붙인 질문을 보여 드리고, 확인하면 SNU AI Chat 공무착착 챗봇 입력칸에 채워서 열어 드립니다. 보내기는 챗봇에서 직접 누르세요.';}
+ if(intro){intro.className='chat-lead';intro.textContent='사업을 고르고 궁금한 점을 적은 뒤 ‘챗봇에 물어보기’를 누르세요. 질문 밑에 그 사업의 문서 정리 이력을 자동으로 붙여 SNU AI Chat 공무착착 챗봇 입력칸에 채워 드립니다. 보내기는 챗봇에서 직접 누르세요.';}
  const labelFor=id=>support.querySelector('label[for='+id+']');
  const q=$('#supportQuestion');labelFor('supportQuestion').textContent='무엇이 궁금한가요?';q.placeholder='예: 정리한 파일이 어디로 갔는지 못 찾겠어요.';
  const actions=document.createElement('div');actions.className='chat-actions';
@@ -331,15 +331,19 @@ if(support){
  q.after(actions);$('#supportMessage').remove();actions.after(Object.assign(document.createElement('p'),{id:'supportMessage',role:'status'}));$('#supportMessage').style.whiteSpace='pre-wrap';
  iconize($('#supportAsk'),'help');
  const confirmBox=document.createElement('div');confirmBox.id='supportConfirm';confirmBox.hidden=true;
- confirmBox.innerHTML='<p><b>챗봇 입력칸에 아래 내용이 채워집니다.</b> 고칠 부분은 고친 뒤 ‘확인하고 챗봇 열기’를 누르세요. 아직 보내지 않으며, 챗봇에서 보내기를 눌러야 전송됩니다.</p><label for="supportBrief" style="position:absolute;left:-9999px">챗봇에 채울 내용</label><textarea id="supportBrief" maxlength="1500"></textarea><div class="chat-actions"><button class="primary" id="supportSend">확인하고 챗봇 열기</button><button id="supportCancel">취소</button></div>';
- const more=document.createElement('details');more.id='supportMore';more.innerHTML='<summary>자세히 · 사업, 문의 종류, 오류 문구, 사업 자료 포함</summary>';
+ confirmBox.innerHTML='<p><b>챗봇 입력칸에 아래 내용이 채워집니다.</b> 고칠 부분은 고친 뒤 ‘확인하고 챗봇 열기’를 누르세요. 아직 보내지 않으며, 챗봇에서 보내기를 눌러야 전송됩니다.</p><label for="supportBrief" style="position:absolute;left:-9999px">챗봇에 채울 내용</label><textarea id="supportBrief" maxlength="20000" rows="14"></textarea><div class="chat-actions"><button class="primary" id="supportSend">확인하고 챗봇 열기</button><button id="supportCancel">취소</button></div>';
+ const more=document.createElement('details');more.id='supportMore';more.innerHTML='<summary>자세히 · 문의 종류, 오류 문구, 챗봇 주소</summary>';
  const review=document.createElement('details');review.id='supportReview';review.innerHTML='<summary>보낼 내용 확인 · 내려받기</summary>';
  $('#supportMessage').after(confirmBox,more,review);
  const move=(box,nodes)=>nodes.filter(Boolean).forEach(n=>box.appendChild(n));
  const includeLabel=$('#supportInclude').closest('label'),privacy=[...support.querySelectorAll('p.muted')].find(p=>p.textContent.includes('업무정보'));
- move(more,[labelFor('supportProject'),$('#supportProject'),labelFor('supportCategory'),$('#supportCategory'),labelFor('supportError'),$('#supportError'),includeLabel,privacy]);
+ move(more,[labelFor('supportCategory'),$('#supportCategory'),labelFor('supportError'),$('#supportError'),includeLabel,privacy]);
+ /* 2026-11-29 LIM: 어떤 사업 문의인지 먼저 고른다. 사업을 고르면 질문 밑에 그 사업의 정리 이력이 붙는다. TXT 내려받기·복사 버튼은 쓰지 않아 숨긴다. */
+ const projectLabel=labelFor('supportProject');projectLabel.textContent='어떤 사업 문의인가요?';labelFor('supportQuestion').before(projectLabel,$('#supportProject'));
+ $('#supportProject').style.cssText='width:100%;margin-bottom:12px;font-size:16px';
+ includeLabel.hidden=true;$('#supportQuick').hidden=true;
  const copyRow=$('#supportCopy').closest('.row'),close=$('#supportClose');
- move(review,[$('#supportPreview'),labelFor('supportText'),$('#supportText'),copyRow]);
+ move(review,[$('#supportPreview'),labelFor('supportText'),$('#supportText'),copyRow]);review.hidden=true;
  const urlBox=document.createElement('div');urlBox.innerHTML='<label for="supportChatUrl">공무착착 챗봇 주소 · 비워두면 기본 주소(SNU AI Chat 공무착착 챗봇)를 씁니다</label><input id="supportChatUrl" type="url" placeholder="'+CHATBOT_URL+'" style="width:100%;box-sizing:border-box">';more.appendChild(urlBox);
  const footer=document.createElement('div');footer.className='row';footer.style.justifyContent='flex-end';footer.appendChild(close);review.after(footer);
  if(copyRow&&!copyRow.children.length)copyRow.remove();
@@ -374,22 +378,18 @@ if(support){
  const copy=async text=>{try{await navigator.clipboard.writeText(text);return true;}catch(e){return false;}};
  $('#supportAsk').onclick=async()=>{
   confirmBox.hidden=true;if(!await prepare())return;
-  $('#supportBrief').value=support.supportReport?.brief||q.value.trim();confirmBox.hidden=false;$('#supportBrief').focus();
-  $('#supportMessage').textContent=$('#supportInclude').checked?'사업 자료(파일 목록·이력)는 길어서 챗봇 주소에 담지 않습니다. 챗봇을 열 때 클립보드에 복사해 드리니 질문 아래에 붙여넣으세요(Ctrl+V).':'';
+  const report=support.supportReport;$('#supportBrief').value=report?.chatText||report?.brief||q.value.trim();confirmBox.hidden=false;$('#supportBrief').focus({preventScroll:true});$('#supportBrief').setSelectionRange?.(0,0);$('#supportBrief').scrollTop=0;
+  $('#supportMessage').textContent=$('#supportProject').value?'질문 밑에 이 사업의 문서 정리 이력을 자동으로 붙였습니다. 고칠 부분이 있으면 고친 뒤 ‘확인하고 챗봇 열기’를 누르세요.':'사업을 고르지 않아 정리 이력은 붙이지 않았습니다. 사업 문의라면 위에서 사업을 고르세요.';
  };
  $('#supportCancel').onclick=()=>{confirmBox.hidden=true;$('#supportMessage').textContent='';$('#supportAsk').focus();};
  $('#supportSend').onclick=async()=>{
   const brief=$('#supportBrief').value.trim();if(!brief){$('#supportBrief').focus();return;}
-  const url=prefillUrl(chatBase(),brief),full=$('#supportInclude').checked;
-  if(url){
-   const copying=copy(full?$('#supportText').value:brief);openChat(url);const copied=await copying;confirmBox.hidden=true;
-   $('#supportMessage').textContent='챗봇 창을 열고 입력칸에 질문을 채웠습니다. 내용을 확인하고 챗봇에서 보내기를 누르세요.'
-    +(full?(copied?'\n사업 자료는 클립보드에 복사했습니다. 질문 아래에 붙여넣으세요(Ctrl+V).':'\n사업 자료를 자동 복사하지 못했습니다. ‘보낼 내용 확인’에서 직접 복사해 주세요.')
-    :(copied?'\n로그인 화면이 나와 질문이 사라지면 입력칸에 붙여넣으세요(Ctrl+V). 같은 내용을 복사해 두었습니다.':''));
-  }else{
-   const copying=copy(full?$('#supportText').value:brief);openChat();const copied=await copying;confirmBox.hidden=true;
-   $('#supportMessage').textContent='질문이 길어 챗봇 주소에 담을 수 없습니다. '+(copied?'내용을 복사했으니 챗봇 입력칸에 붙여넣으세요(Ctrl+V).':'‘보낼 내용 확인’에서 직접 복사해 챗봇에 붙여넣으세요.');
-  }
+  const url=prefillUrl(chatBase(),brief);
+  // 같은 내용을 늘 클립보드에도 둔다. 이력이 길어 주소에 다 담지 못하면 빈 입력칸으로 열고 Ctrl+V 한 번으로 넣게 한다.
+  const copying=copy(brief);openChat(url||undefined);const copied=await copying;confirmBox.hidden=true;
+  if(url)$('#supportMessage').textContent='챗봇 창을 열고 입력칸에 질문과 정리 이력을 채웠습니다. 확인하고 챗봇에서 보내기를 누르세요.'+(copied?'\n로그인 화면이 나와 내용이 사라지면 입력칸에서 Ctrl+V를 누르세요(같은 내용을 복사해 두었습니다).':'');
+  else $('#supportMessage').textContent=copied?'정리 이력이 길어 입력칸에 바로 채우지 못했습니다. 챗봇 입력칸을 누르고 Ctrl+V 한 번이면 질문과 정리 이력이 함께 들어갑니다.':'정리 이력이 길어 입력칸에 바로 채우지 못했고 자동 복사도 막혔습니다. 위 내용을 선택해 Ctrl+C로 복사한 뒤 챗봇 입력칸에 붙여넣으세요.';
+  if(!url&&!copied){confirmBox.hidden=false;$('#supportBrief').select();}
  };
  $('#supportQuick').onclick=async()=>{
   confirmBox.hidden=true;if(!await prepare())return;

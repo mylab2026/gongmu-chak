@@ -79,20 +79,20 @@ def main():
                     if not configured:expect(page.locator('#homeAINote')).to_contain_text('AI 연결이 필요합니다')
                     result['ai_required_on_start']=True
                     page.screenshot(path=str(output/'01-home.png'),full_page=True)
-                    # Support handoff is opt-in, editable, downloadable and read-only.
+                    # 챗봇 문의(2026-11-29 LIM): 사업을 먼저 고르고 질문한다. TXT 내려받기·질문 복사 버튼은 쓰지 않는다. 읽기만 한다.
                     page.locator('#chatbotHelp').click()
                     expect(page.locator('#chatbotSupport')).to_be_visible()
+                    assert page.locator('#supportProject').is_visible() and not page.locator('#supportQuick').is_visible() and not page.locator('#supportReview').is_visible()
+                    assert page.locator('#supportProject').input_value()==''  # 등록 사업이 둘이라 고르게 한다
                     page.locator('#supportQuestion').fill('합성 상담: 첨부 자료 위치를 확인하고 싶어요')
-                    # 챗봇 도움은 질문 한 칸 + ‘질문 복사하기’가 기본. 문의 종류는 질문 단어로 자동 선택되고 세부 항목은 접혀 있다.
-                    assert page.locator('#supportQuick').is_visible() and not page.locator('#supportProject').is_visible()
                     assert page.evaluate("$('#supportCategory').value")=='찾기·모아보기'
                     # 챗봇 창은 실제로 열지 않고 열려던 주소만 기록한다(외부 사이트 접속 없음).
                     page.evaluate("window.__opened=[];window.open=(u)=>{window.__opened.push(String(u));return null;};0")
-                    assert page.locator('#supportAsk').is_visible() and not page.locator('#supportConfirm').is_visible()
                     page.locator('#supportAsk').click();expect(page.locator('#supportConfirm')).to_be_visible()
                     brief=page.locator('#supportBrief').input_value()
-                    assert brief.startswith('합성 상담: 첨부 자료 위치를 확인하고 싶어요') and '[공무착착 상황]' in brief and 'support-v1' not in brief
-                    assert page.evaluate("window.__opened.length")==0, page.evaluate("window.__opened")  # 확인 전에는 열지 않는다
+                    assert brief.startswith('합성 상담: 첨부 자료 위치를 확인하고 싶어요') and '[사업] 사업과 관계없는 문의' in brief and '[이 사업의 문서 정리 이력]' not in brief, brief
+                    expect(page.locator('#supportMessage')).to_contain_text('사업을 고르지 않아')
+                    assert page.evaluate("window.__opened.length")==0  # 확인 전에는 열지 않는다
                     SUFFIX=chr(10)+'사용자 수정'
                     page.locator('#supportBrief').fill(brief+SUFFIX)
                     page.locator('#supportSend').click();expect(page.locator('#supportConfirm')).to_be_hidden()
@@ -103,31 +103,17 @@ def main():
                     assert params['prefill']==[brief+SUFFIX] and 'q' not in params
                     expect(page.locator('#supportMessage')).to_contain_text('챗봇에서 보내기를 누르세요')
                     long_url=page.evaluate("gongmuPrefillUrl('https://aichat.snu.ac.kr/dashboard/chat/33601','가'.repeat(2000))")
-                    assert long_url==''  # 너무 길면 주소에 담지 않고 복사로 대신한다
-                    result['chatbot_prefill_link_after_confirm']=True
-                    page.locator('#supportQuick').click();expect(page.locator('#supportText')).not_to_have_value('')
-                    result['chatbot_quick_copy']=True
-                    page.evaluate("$('#supportMore').open=true;$('#supportReview').open=true")
+                    assert long_url==''  # 너무 길면 주소에 담지 않고 복사(Ctrl+V)로 대신한다
+                    # 사업을 고르면 정리 이력 칸이 붙는다(아직 정리 전이라 '기록이 없습니다'). 파일 목록·폴더 구조 전체는 붙이지 않는다.
                     page.locator('#supportProject').select_option(move_project['id'])
-                    assert not page.locator('#supportInclude').is_checked()
-                    page.locator('#supportPreview').click()
-                    expect(page.locator('#supportDownload')).to_be_enabled()
-                    plain=page.locator('#supportText').input_value()
-                    assert 'support-v1' in plain and '[현재 파일 위치]' not in plain
-                    page.locator('#supportInclude').check()
-                    expect(page.locator('#supportDownload')).to_be_disabled()
-                    page.locator('#supportPreview').click()
-                    expect(page.locator('#supportDownload')).to_be_enabled()
-                    full=page.locator('#supportText').input_value()
-                    assert '[현재 파일 위치]' in full and 'SYNTHETIC' not in full
-                    assert str(move_root) not in full and snapshot()==before
-                    page.locator('#supportText').fill(plain+'\n사용자 검토 완료')
-                    with page.expect_download() as support_download:page.locator('#supportDownload').click()
-                    support_path=output/'sample-support.txt';support_download.value.save_as(str(support_path))
-                    assert support_path.read_text(encoding='utf-8-sig').endswith('사용자 검토 완료')
+                    page.locator('#supportAsk').click();expect(page.locator('#supportConfirm')).to_be_visible()
+                    brief=page.locator('#supportBrief').input_value()
+                    assert '[이 사업의 문서 정리 이력]' in brief and '기록이 없습니다' in brief and '[현재 파일 위치]' not in brief and '[현재 폴더 구조]' not in brief, brief
+                    assert str(move_root) not in brief and snapshot()==before
                     page.screenshot(path=str(output/'01a-chatbot-support.png'),full_page=True)
                     page.locator('#supportClose').click()
-                    result['support_preview_opt_in_edit_download_read_only']=True
+                    result['chatbot_prefill_link_after_confirm']=True
+                    result['support_project_first_history_attached_read_only']=True
                     expect(page.locator('#downloadHistory')).to_be_visible()
                     assert '챗봇은 무엇이 어디로 갔는지 설명만' in page.locator('#historyDownloadHint').inner_text()
                     page.locator('#historyProject').select_option(move_project['id'])
@@ -429,6 +415,23 @@ def main():
                     run=page.locator('#historyRuns .history-run').first;run.wait_for(state='visible')
                     assert '되돌림' in run.inner_text() and page.locator('[data-undo-run]').count()==0, run.inner_text()
                     result['history_run_list_shows_undone']=run.inner_text()
+                    # 챗봇 문의: 사업을 고르고 질문하면 그 사업의 문서 정리 이력 전체와 질문 관련 파일 기록이 입력칸 내용에 자동으로 붙는다.
+                    page.evaluate("window.__opened=[];window.open=(u)=>{window.__opened.push(String(u));return null;};0")
+                    page.locator('#chatbotHelp').click();expect(page.locator('#chatbotSupport')).to_be_visible()
+                    page.locator('#supportProject').select_option(move_project['id'])
+                    page.locator('#supportQuestion').fill('현장 사진1.jpg 파일이 어디로 갔어?')
+                    page.locator('#supportAsk').click();expect(page.locator('#supportConfirm')).to_be_visible()
+                    brief=page.locator('#supportBrief').input_value()
+                    assert '[이 사업의 문서 정리 이력]' in brief and '1) ' in brief and '되돌림 →' in brief and '[질문과 관련된 파일 기록]' in brief and '- 현장 사진1.jpg:' in brief, brief
+                    assert '[현재 파일 위치]' not in brief and str(move_root) not in brief
+                    expect(page.locator('#supportMessage')).to_contain_text('자동으로 붙였습니다')
+                    page.locator('#supportSend').click()
+                    from urllib.parse import urlsplit,parse_qs
+                    first=page.evaluate("window.__opened")[0]
+                    sent=parse_qs(urlsplit(first).query).get('prefill',[''])[0]
+                    assert sent==brief or ('prefill' not in first and '붙여' in page.locator('#supportMessage').inner_text()), (first,brief)
+                    result['chatbot_history_auto_attached']=brief
+                    page.locator('#supportClose').click()
                     page.locator('#sideManage').click();page.locator('#recheckRun').wait_for(state='visible')
                     expect(page.locator('#collection h1')).to_have_text('점검·인수인계')
                     assert page.locator('[data-ctab="export"]').is_visible() and not page.locator('[data-ctab="photo"]').is_visible()
