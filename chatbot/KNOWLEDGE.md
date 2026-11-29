@@ -22,6 +22,8 @@
 - 준공·인수인계 내보내기에는 자료 안내/목록/바로가기 기능이 있다. 월별 예정 업무·하자기간·미결 사항을 망라하는 상세 인수인계서 자동 생성은 NEXT-UPDATE.md의 미구현 계획이다.
 
 ## 설치와 PC 교체
+다운로드: https://github.com/mylab2026/gongmu-chak/releases/latest/download/GongmuChak-Windows.zip (늘 최신 승인판). 릴리스 안내 페이지는 https://github.com/mylab2026/gongmu-chak/releases/latest. GitHub의 Code → Download ZIP(소스)은 설치 파일이 아니다.
+설치 순서: ZIP 내려받기 → 압축 풀기 전 ZIP 오른쪽 클릭 → 속성 → 차단 해제 체크 → 압축 모두 풀기 → 설치.cmd. 같은 페이지의 GongmuChak.exe는 설치 없이 실행되지만 서명이 없어 스마트 앱 컨트롤이 켜진 PC에서는 막힌다(예외 허용 버튼 없음). 막히면 ZIP 설치판을 안내하고, 스마트 앱 컨트롤 끄기는 PC 보안 담당과 상의하도록 한다.
 승인된 설치 ZIP을 모두 압축 해제한 뒤 최초는 설치.cmd, 기존 사용자는 실행 창을 닫고 업데이트.cmd. 앱 경로는 `%LOCALAPPDATA%\Programs\GongmuChakTest`, 설정/이력은 `%LOCALAPPDATA%\GongmuChakData`, 계약 원본 사본은 사업 안의 `.gongmu-chak\contracts`에 저장된다. 이 폴더를 일반 오류 해결 목적으로 지우지 않는다.
 다른 PC에 설치한다고 사업 문서와 설정이 자동 동기화되지 않는다. 사업 자료와 필요한 설정/이력의 이전은 별도로 점검한다. Windows 계정 암호화 API 키가 다른 PC에서도 그대로 작동한다고 보장하지 않는다. 새 PC에서는 본인 API 키를 다시 등록하는 흐름을 안내한다. 이력 ZIP은 진단 자료이며 문서 원본이나 완전한 복구 백업이 아니다.
 
