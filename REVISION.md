@@ -16,6 +16,7 @@
 ## 0.11.5 · 첫 GitHub 릴리스 배포판
 
 - 버전 표기 0.11.4 → 0.11.5(LIM 요청: downloads 폴더의 0.11.4 ZIP, PR #29·#30 반영본과 헷갈리지 않게). 0.11.4 이후 반영된 내용(PR #29 시공사 공문 모아보기 범위·문서 찾기 미리보기·종류 없는 안전보건대장·시연 자료 보강, PR #30 EXE 만들기·UTF-8 출력)을 포함한 첫 GitHub 릴리스.
+- 챗봇 자료: TREE-REFERENCE.md를 templates.json에서 자동 생성(`tools/tree_reference.py`, 어긋나면 `test_tree_reference.py` 실패). 운영 프롬프트(SYSTEM-PROMPT)를 0.11.5 릴리스 링크·TREE-REFERENCE 참고 규칙으로 갱신.
 - 릴리스: `claude/release` 브랜치 push로도 릴리스 워크플로가 v<버전> 태그와 릴리스를 만든다(이 작업 환경은 태그 push가 막혀 있음).
 
 ## 0.11.4 · 추가 질문 답 표준 폴더로, 안전보건대장 대분류, 계속 정리 다음 버튼, 직접 만든 폴더 질문
