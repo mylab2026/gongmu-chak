@@ -7,7 +7,7 @@
 3. 모델 선택에서 GPT-6.1 Sol을 기본으로 지정한다. MODEL-SETTINGS.md의 권장값과 계정의 실제 선택 목록을 확인한다.
 4. 최종 EXE는 사용자에게 내려줄 배포 첨부로, 같은 버전 PDF/TXT 매뉴얼은 챗봇이 검색·읽을 지식자료로 등록한다. EXE 자체는 매뉴얼을 대체하지 않는다. 해당 화면이 EXE 배포 첨부를 허용하지 않으면 학교에서 접근 가능한 배포 위치에 올리고 실제 링크를 등록한다.
 5. KNOWLEDGE.md, TROUBLESHOOTING.md, TREE-REFERENCE.md(프로그램 버전과 같이, templates.json에서 `python tools/tree_reference.py`로 생성), RELEASE-CATALOG.json과 최신 사용자 매뉴얼 PDF를 지식자료로 등록한다.
-6. 다운로드는 GitHub 릴리스(https://github.com/mylab2026/gongmu-chak/releases/latest)로 안내한다. RELEASE-CATALOG.json에 0.11.8 승인본이 등록돼 있다. 새 버전은 `claude/release` 브랜치(또는 v<버전> 태그)로 릴리스하면 같은 latest 링크가 자동으로 최신판을 가리킨다.
+6. 다운로드는 GitHub 릴리스(https://github.com/mylab2026/gongmu-chak/releases/latest)로 안내한다. RELEASE-CATALOG.json에 0.11.9 승인본이 등록돼 있다. 새 버전은 `claude/release` 브랜치(또는 v<버전> 태그)로 릴리스하면 같은 latest 링크가 자동으로 최신판을 가리킨다.
 7. 시작 질문은 “프로그램을 처음 사용해요”, “새 문서를 계속 정리하고 싶어요”, “사진을 모아보고 싶어요”, “오류가 발생했어요”, “이 정리 이력을 설명해 주세요”로 둔다.
 8. ACCEPTANCE.md와 RESPONSE-CHECKS.md의 질문을 실제 선택 모델에 넣어 답변 길이, 매뉴얼 근거, 첨부파일 읽기, 다운로드 링크를 검수한 뒤 배포한다.
 
