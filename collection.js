@@ -1,6 +1,11 @@
 // 사진은 원래 위치에서 모아 보고, 문장 검색은 문서 발췌를 AI로 확인합니다.
-const Collect={data:null,tab:'photo',phase:'all',limit:120,thumbs:new Map(),plan:null,cid:'',run:null,draft:null,recheck:null,repair:null,generation:0,job:null};
+const Collect={data:null,tab:'photo',phase:'all',limit:120,thumbs:new Map(),plan:null,cid:'',run:null,draft:null,recheck:null,repair:null,generation:0,job:null,picked:new Map()};
 const collectStyle=document.createElement('style');collectStyle.textContent=`
+#collection .c-pick{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-meta,13px);color:var(--ink-2,#344054);cursor:pointer;font-weight:400}
+#collection .c-pick input{width:18px;height:18px}
+#collection .photo-card.picked,#collection .doc-card.picked,#collection tr.picked td{outline:2px solid #345fe2;outline-offset:-2px}
+#collection .collect-pickbar{position:sticky;bottom:12px;z-index:5;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0;padding:12px 16px;border-radius:12px;background:#345fe2;color:#fff;box-shadow:0 6px 18px rgba(16,24,40,.18)}
+#collection .collect-pickbar button{background:#fff;color:#1d3fa8;border-color:#fff}#collection .collect-pickbar button.ghost{background:transparent;color:#fff}
 .scope-note{margin:6px 0;padding:8px 12px;border-radius:10px;background:#eef3ff;color:#1d3fbf;font-size:var(--fs-meta,13px)}
 .dev-tag{display:inline-block;font-size:12px;font-weight:700;color:#8a4b00;background:#fff1d6;border:1px solid #f0c36d;border-radius:99px;padding:1px 8px;vertical-align:middle;margin-left:4px}.dev-note{margin:6px 0 8px;color:#8a4b00;font-size:var(--fs-meta,13px)}
 .photo-period{border:1px solid #dbe3f0;background:#f7f9fd;border-radius:12px;padding:14px 16px;margin-bottom:14px}.photo-period p{margin:0 0 10px}
@@ -58,7 +63,20 @@ const phaseNames={before:'공사 전',during:'공사 중',after:'공사 후',che
 function collectId(){const id=$('#collectProject').value;if(!id)throw Error('사업을 먼저 선택해주세요.');return id;}
 async function collectLoad(){Collect.data=await api('/collect',{id:collectId()});Collect.plan=null;collectRender();}
 function collectOpenButtons(relative){return '<button data-copen="'+esc(relative)+'">열기</button> <button data-creveal="'+esc(relative)+'">원래 위치 열기</button>';}
+/* 2026-11-29 LIM: 모아보기 결과도 체크해서 한꺼번에 내려받기(문서 찾기와 같은 ZIP, 사업 폴더 기준 경로 유지, 원본은 그대로). */
+function cpick(relative,name){return '<label class="c-pick"><input type="checkbox" data-cpick="'+esc(relative)+'" data-cpick-name="'+esc(name)+'"'+(Collect.picked.has(relative)?' checked':'')+'>선택</label>';}
+function cpicked(relative){return Collect.picked.has(relative)?' picked':'';}
+function collectPickBar(){const bar=$('#collectPickBar');if(!bar)return;const n=Collect.picked.size,visible=$$('[data-cpick]').length;
+ bar.hidden=!n&&!visible;if(bar.hidden)return;
+ bar.innerHTML='<b>'+(n?'선택 '+n+'개':'필요한 파일을 체크하세요')+'</b><button id="collectPickDownload"'+(n?'':' disabled')+'>선택한 파일 모두 내려받기</button><button class="ghost" id="collectPickAll">보이는 결과 모두 선택</button>'+(n?'<button class="ghost" id="collectPickClear">선택 해제</button>':'');
+ $('#collectPickAll').onclick=()=>{$$('[data-cpick]').forEach(b=>Collect.picked.set(b.dataset.cpick,b.dataset.cpickName));collectSyncPicks();};
+ if($('#collectPickClear'))$('#collectPickClear').onclick=()=>{Collect.picked.clear();collectSyncPicks();};
+ $('#collectPickDownload').onclick=()=>task('선택한 파일 '+n+'개를 묶는 중…',()=>finderDownloadMany([...Collect.picked.keys()],collectId()));}
+function collectSyncPicks(){$$('[data-cpick]').forEach(b=>{b.checked=Collect.picked.has(b.dataset.cpick);b.closest('.photo-card,.doc-card,tr')?.classList.toggle('picked',b.checked);});collectPickBar();}
 function collectWire(){
+ $$('[data-cpick]').forEach(b=>b.onchange=()=>{b.checked?Collect.picked.set(b.dataset.cpick,b.dataset.cpickName):Collect.picked.delete(b.dataset.cpick);collectSyncPicks();});
+ if(['photo','official','saved'].includes(Collect.tab)&&!$('#collectPickBar')){const bar=document.createElement('div');bar.id='collectPickBar';bar.className='collect-pickbar';bar.hidden=true;$('#collectBody').appendChild(bar);}
+ collectPickBar();
  $$('[data-copen]').forEach(b=>b.onclick=()=>task('파일 여는 중…',()=>api('/open',{id:collectId(),relative:b.dataset.copen,reveal:false})));
  $$('[data-creveal]').forEach(b=>b.onclick=()=>task('폴더 여는 중…',()=>api('/open',{id:collectId(),relative:b.dataset.creveal,reveal:true})));
  bindPhotoPeriod();$$('[data-phase-of]').forEach(s=>s.onchange=()=>task('사진 구분 저장 중…',async()=>{await api('/photo-phase',{id:collectId(),relative:s.dataset.phaseOf,phase:s.value});await collectLoad();}));
@@ -68,7 +86,7 @@ function collectWire(){
 function collectNotice(){const d=Collect.data;if(!d)return '';const parts=[];
  if(d.missing.length)parts.push('<div class="warn">이전에 모아본 자료 '+d.missing.length+'개가 지금 위치에 없습니다(이동·이름 변경·삭제). 원본을 확인해주세요.<details><summary>목록</summary>'+d.missing.slice(0,200).map(m=>'<p class="path">'+esc(m)+'</p>').join('')+'</details></div>');
  return parts.join('');}
-function photoCard(p){return '<article class="photo-card'+(p.phase==='check'?' check':'')+'"><div class="noimg" data-thumb="'+esc(p.relative)+'">'+esc(p.name.split('.').pop().toUpperCase())+'</div><strong>'+esc(p.name)+'</strong>'
+function photoCard(p){return '<article class="photo-card'+(p.phase==='check'?' check':'')+cpicked(p.relative)+'">'+cpick(p.relative,p.name)+'<div class="noimg" data-thumb="'+esc(p.relative)+'">'+esc(p.name.split('.').pop().toUpperCase())+'</div><strong>'+esc(p.name)+'</strong>'
  +'<p class="muted">'+esc(phaseNames[p.phase])+' · '+esc(p.evidence)+'</p>'+(p.bundle?'<p class="muted">자료 묶음: '+esc(p.bundle)+'</p>':'')+'<p class="path">'+esc(p.folder)+'</p>'
  +(p.copies?'<p class="muted">같은 이름·크기 사본 '+p.copies.length+'곳 더 있음 · 지우거나 합치지 않습니다</p>':'')
  +'<label>구분 <select data-phase-of="'+esc(p.relative)+'">'+Object.entries(phaseNames).map(([k,v])=>'<option value="'+k+'"'+(k===p.phase?' selected':'')+'>'+v+'</option>').join('')+'</select></label><div class="row">'+collectOpenButtons(p.relative)+'</div></article>';}
@@ -88,7 +106,7 @@ function collectPhotos(){const d=Collect.data;const list=Collect.phase==='all'?d
  +(list.length?'<div class="photo-grid">'+list.slice(0,Collect.limit).map(photoCard).join('')+'</div>'+(list.length>Collect.limit?'<button data-cmore>더 보기 ('+(list.length-Collect.limit)+'장 남음)</button>':''):'<p class="muted">해당하는 사진이 없습니다.</p>')+'</div>';}
 function collectOfficials(){const d=Collect.data;
  return '<div class="card"><p class="muted">공문 '+d.officials.filter(o=>o.status==='yes').length+'건 · 확인 필요 '+d.officialCheck+'건. 보고자료에 붙은 공문도 원래 자료 묶음에 그대로 둔 채 여기서 모아 봅니다.</p>'
- +(d.officials.length?'<table><tr><th>날짜</th><th>문서</th><th>소속 자료 묶음</th><th>실제 위치</th><th></th></tr>'+d.officials.map(o=>'<tr><td>'+esc(o.date||'')+'</td><td><b>'+esc(o.name)+'</b><br><small class="muted">'+(o.status==='check'?'<span class="warn">공문인지 확인 필요</span> · ':'')+esc(o.evidence)+'</small></td><td>'+esc(o.bundle||'')+'</td><td class="path">'+esc(o.folder)+'</td><td>'+collectOpenButtons(o.relative)
+ +(d.officials.length?'<table><tr><th>날짜</th><th>문서</th><th>소속 자료 묶음</th><th>실제 위치</th><th></th></tr>'+d.officials.map(o=>'<tr class="'+cpicked(o.relative).trim()+'"><td>'+cpick(o.relative,o.name)+'<br>'+esc(o.date||'')+'</td><td><b>'+esc(o.name)+'</b><br><small class="muted">'+(o.status==='check'?'<span class="warn">공문인지 확인 필요</span> · ':'')+esc(o.evidence)+'</small></td><td>'+esc(o.bundle||'')+'</td><td class="path">'+esc(o.folder)+'</td><td>'+collectOpenButtons(o.relative)
  +(o.status==='check'?' <button data-official-of="'+esc(o.relative)+'" data-value="yes">공문 맞음</button> <button data-official-of="'+esc(o.relative)+'" data-value="no">공문 아님</button>':'')+'</td></tr>').join('')+'</table>':'<p class="muted">찾은 공문이 없습니다.</p>')+'</div>';}
 
 const collectTypeNames=['공문','계약서','공정표','회의록','도면','보고서','견적서','사진'];
@@ -101,10 +119,10 @@ function condForm(c){const v=x=>esc(Array.isArray(x)?x.join(', '):(x||''));
  +'<p class="muted">서로 다른 칸은 모두 만족(그리고), 같은 뜻 칸은 하나만 맞아도 됩니다(또는). “시공사 공문”은 시공사가 보낸 공문만 뜻합니다.</p>';}
 function readCond(){const c={...Collect.draft.conditions,types:$$('[data-ctype]').filter(x=>x.checked).map(x=>x.dataset.ctype)};
  $$('[data-cf]').forEach(i=>{const k=i.dataset.cf;c[k]=/Aliases|keywordsAll|exclude/.test(k)?i.value.split(',').map(x=>x.trim()).filter(Boolean):i.value.trim();});return c;}
-function docCard(o,label){return '<article class="doc-card"><div class="noimg" data-thumb="'+esc(o.relative)+'">'+esc(o.name.split('.').pop().toUpperCase())+'</div><strong>'+esc(o.contractFamilyTitle||o.contractTitle||o.title||o.name)+'</strong>'
+function docCard(o,label){return '<article class="doc-card'+cpicked(o.relative)+'">'+cpick(o.relative,o.name)+'<div class="noimg" data-thumb="'+esc(o.relative)+'">'+esc(o.name.split('.').pop().toUpperCase())+'</div><strong>'+esc(o.contractFamilyTitle||o.contractTitle||o.title||o.name)+'</strong>'
  +(o.versions?'<p class="muted">같은 계약건 · 계약 문서 '+o.versions.length+'개</p>':'')+'<p><span class="badge '+(o.status==='match'?'ok':o.status==='mismatch'?'no':'')+'">'+esc(label)+'</span></p><dl>'
  +(fields=>fields.filter(([,x])=>x).map(([k,x])=>'<dt>'+k+'</dt><dd>'+esc(x)+'</dd>').join('')+(fields.some(([,x])=>!x)?'<dt>확인 안 됨</dt><dd class="muted">'+fields.filter(([,x])=>!x).map(([k])=>k).join('·')+'</dd>':''))([['문서번호',o.docNumber],['발신',o.sender],['수신',o.recipient],['날짜',o.docDate||o.date],['파일',o.name]])+'</dl>'
- +(o.versions?'<details><summary>최초·변경 계약 이력 보기</summary>'+o.versions.map((v,i)=>'<div class="path"><b>'+esc(v.signed_date||'체결일 확인 필요')+'</b> · '+esc(v.name)+'<br>'+collectOpenButtons(v.relative)+'</div>').join('')+'</details>':'')+'<details><summary>근거</summary>'+Object.entries({...(o.evidence||{}),...(o.aiEvidence||{})}).map(([k,x])=>'<p class="muted">'+esc(k)+': '+esc(x)+'</p>').join('')+'</details><p class="path">'+esc(o.folder)+'</p><div class="row">'+collectOpenButtons(o.relative)+'</div></article>';}
+ +(o.versions?'<details><summary>최초·변경 계약 이력 보기</summary>'+o.versions.map((v,i)=>'<div class="path">'+cpick(v.relative,v.name)+' <b>'+esc(v.signed_date||'체결일 확인 필요')+'</b> · '+esc(v.name)+'<br>'+collectOpenButtons(v.relative)+'</div>').join('')+'</details>':'')+'<details><summary>근거</summary>'+Object.entries({...(o.evidence||{}),...(o.aiEvidence||{})}).map(([k,x])=>'<p class="muted">'+esc(k)+': '+esc(x)+'</p>').join('')+'</details><p class="path">'+esc(o.folder)+'</p><div class="row">'+collectOpenButtons(o.relative)+'</div></article>';}
 function collectSaved(){const list=Collect.data.collections||[],r=Collect.run;
  let out='<div class="card"><strong>내 모아보기</strong><p class="muted">찾고 싶은 자료를 편하게 문장으로 적어주세요. AI가 조건을 이해하고, 모호한 내용만 최대 두 번 질문한 뒤 문서를 찾아줍니다.</p><div class="chips">'
  +list.map(c=>'<button data-cid="'+esc(c.id)+'" aria-pressed="'+(c.id===Collect.cid)+'">'+esc(c.name)+'</button>').join('')+'<button id="newCollection">+ 새 모아보기</button></div></div>';
@@ -224,8 +242,8 @@ function collectRender(){$$('[data-ctab]').forEach(b=>b.setAttribute('aria-press
    await task('인계 자료 만드는 중…',async()=>{Collect.report=await api('/export-run',{id:collectId(),plan:Collect.plan.id});Collect.plan=null;collectRender();});};}}
 $$('[data-ctab]').forEach(b=>b.onclick=()=>{Collect.tab=b.dataset.ctab;collectRender();});
 collectButton.onclick=()=>task('등록된 사업 확인 중…',async()=>{await refresh();clearError();$('#home').hidden=true;$('#wizard').hidden=true;if(typeof finder!=='undefined')finder.hidden=true;collection.hidden=false;const list=S.status.projects;
- $('#collectProject').innerHTML=list.length?list.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join(''):'<option value="">등록된 사업이 없습니다</option>';$('#collectProject').value=list[0]?.id||'';Collect.data=null;Collect.plan=null;Collect.report=null;Collect.run=null;Collect.cid='';Collect.draft=null;Collect.recheck=null;Collect.repair=null;Collect.tab='photo';if(list.length)await collectLoad();else collectRender();});
-$('#collectProject').onchange=()=>task('자료 모으는 중…',()=>{Collect.generation++;Collect.plan=null;Collect.report=null;Collect.run=null;Collect.cid='';Collect.draft=null;Collect.recheck=null;Collect.repair=null;return collectLoad();});
+ $('#collectProject').innerHTML=list.length?list.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join(''):'<option value="">등록된 사업이 없습니다</option>';$('#collectProject').value=list[0]?.id||'';Collect.picked.clear();Collect.data=null;Collect.plan=null;Collect.report=null;Collect.run=null;Collect.cid='';Collect.draft=null;Collect.recheck=null;Collect.repair=null;Collect.tab='photo';if(list.length)await collectLoad();else collectRender();});
+$('#collectProject').onchange=()=>task('자료 모으는 중…',()=>{Collect.generation++;Collect.picked.clear();Collect.plan=null;Collect.report=null;Collect.run=null;Collect.cid='';Collect.draft=null;Collect.recheck=null;Collect.repair=null;return collectLoad();});
 $('#collectRefresh').onclick=()=>task('사진·공문 모으는 중…',collectLoad);
 $('#collectHome').onclick=()=>goHome();$('#collectBack').onclick=()=>{if(Collect.draft){Collect.draft=null;Collect.assist=null;collectRender();}else if(Collect.cid){Collect.cid='';Collect.run=null;collectRender();}else goHome();};
 // 정리 완료 화면 안내(2026-11-28 LIM: 줄글·애니메이션이 눈에 안 들어옴): 다음부터 할 일을 세 칸 흐름 그림 한 장으로.

@@ -153,8 +153,20 @@ def main():
                     result['photos']=page.locator('.photo-card').count();assert result['photos']==3
                     result['october7']=page.locator('.photo-card').filter(has_text='IMG_1007.jpg').inner_text();assert '확인 필요' in result['october7']
                     page.screenshot(path=str(output/'02-photos.png'),full_page=True)
+                    # 2026-11-29 LIM: 모아보기 결과도 체크해서 한꺼번에 ZIP으로 내려받기(사본, 경로 유지)
+                    import zipfile as _zip
+                    expect(page.locator('#collectPickBar')).to_contain_text('필요한 파일을 체크하세요')
+                    page.locator('[data-cpick]').nth(0).check();page.locator('[data-cpick]').nth(1).check()
+                    expect(page.locator('#collectPickBar')).to_contain_text('선택 2개');assert page.locator('.photo-card.picked').count()==2
                     page.locator('[data-ctab="saved"]').click();page.locator('[data-cid]').first.click();page.locator('#verifyRun').wait_for(state='visible')
                     assert page.locator('.doc-card').count()==2
+                    page.locator('.doc-card [data-cpick]').first.check();expect(page.locator('#collectPickBar')).to_contain_text('선택 3개')  # 탭을 바꿔도 체크는 남는다
+                    with page.expect_download() as downloaded:page.locator('#collectPickDownload').click()
+                    zpath=output/'collect-picked.zip';downloaded.value.save_as(str(zpath))
+                    names=[n for n in _zip.ZipFile(zpath).namelist() if not n.endswith('/')]
+                    assert len(names)==3 and sum(n.lower().endswith('.jpg') for n in names)==2, names
+                    result['collection_picked_zip']=names
+                    page.locator('#collectPickClear').click();expect(page.locator('#collectPickBar')).to_contain_text('필요한 파일을 체크하세요')
                     page.screenshot(path=str(output/'03-document-cards.png'),full_page=True)
                     page.locator('#newCollection').click();page.locator('#draftText').fill('최근 시공사 공문 모아보기');page.locator('#draftParse').click();page.locator('#draftReply').wait_for(state='visible');page.locator('[data-assist-answer="전체 기간"]').click();page.locator('#editCollection').wait_for(state='visible')
                     assert page.locator('[data-ctype]').count()==0
