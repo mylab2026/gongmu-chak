@@ -5814,7 +5814,7 @@ def history_archive(pid):
     return result
 
 
-SUPPORT_FILE_LINES=1500
+SUPPORT_FILE_LINES=400
 SUPPORT_STOP=re.compile(r'(?:은|는|이|가|을|를|에|에서|으로|로|도|만|과|와|의|요|이요|인데|는데|해줘|줘|어디|있어|없어|갔어|갔는지|됐어|됐는지)$')
 
 
@@ -5863,23 +5863,28 @@ def support_history(pid, question=''):
         elif journal['id'] in waiting:
             head+=' · 되돌리려면 뒤 회차부터 먼저 되돌려야 함'
         timeline.append(head)
-        groups=collections.OrderedDict()
-        for e in sorted(entries,key=lambda e:e.get('destination') or ''):
-            groups.setdefault(str(PurePosixPath(e['destination']).parent),[]).append(e)
-        if holds:
-            groups['보류 → 정리할 문서 모음']=holds
-        for folder,items in groups.items():
+        stages=collections.Counter(PurePosixPath(e['destination']).parts[0] for e in entries if e.get('destination'))
+        if len(stages)>1:
+            timeline.append('   대분류별: '+', '.join(k+' '+str(v)+'개' for k,v in sorted(stages.items())))
+        # 2026-11-29 LIM(63동 3,928개): 파일마다 한 줄은 너무 길고 정작 질문한 부분(시공단계)이 잘렸다.
+        # '원래 폴더 → 옮긴 폴더 (N개)' 짝으로 줄이고, 파일이 하나뿐이면 이름도 적는다. 질문 단어가 들어간 짝을 먼저 적는다.
+        pairs=collections.OrderedDict()
+        for e in entries:
+            source=PurePosixPath(e.get('source') or '')
+            key=(str(source.parent) if str(source.parent) not in ('.','') else '(사업 폴더 맨 위)', str(PurePosixPath(e['destination']).parent) if e.get('destination') else '')
+            pairs.setdefault(key,[]).append(PurePosixPath(e.get('destination') or source).name)
+        for e in holds:
+            source=PurePosixPath(e.get('source') or '')
+            pairs.setdefault((str(source.parent) if str(source.parent) not in ('.','') else '(사업 폴더 맨 위)','보류 → 정리할 문서 모음'),[]).append(source.name)
+        hit=lambda key:any(w in (key[0]+' '+key[1]).lower() for w in words)
+        ordered=sorted(pairs.items(),key=lambda kv:(not hit(kv[0]),kv[0][1],kv[0][0]))
+        for (src,dst),names in ordered:
             if budget<=0:
                 break
-            timeline.append('   ['+folder+']')
-            for e in items:
-                if budget<=0:
-                    break
-                source=PurePosixPath(e.get('source') or '')
-                timeline.append('   - '+PurePosixPath(e.get('destination') or source).name+' ← '+(str(source.parent) if str(source.parent) not in ('.','') else '(사업 폴더 맨 위)'))
-                budget-=1
+            timeline.append('   - '+src+' → '+(dst or '보류')+' : '+(names[0] if len(names)==1 else str(len(names))+'개'))
+            budget-=1
         if budget<=0:
-            timeline.append('   ※ 기록이 많아 이후 파일은 생략했습니다. 필요하면 파일 이름으로 다시 물어보세요.')
+            timeline.append('   ※ 기록이 많아 나머지 폴더는 생략했습니다. 필요하면 폴더나 파일 이름을 넣어 다시 물어보세요(그 부분을 먼저 보여 줍니다).')
             break
     return {'runs':runs,'related':related,'timeline':timeline,'project':project['name']}
 

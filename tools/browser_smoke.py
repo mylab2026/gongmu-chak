@@ -422,7 +422,7 @@ def main():
                     page.locator('#supportQuestion').fill('현장 사진1.jpg 파일이 어디로 갔어?')
                     page.locator('#supportAsk').click();expect(page.locator('#supportConfirm')).to_be_visible()
                     brief=page.locator('#supportBrief').input_value()
-                    assert '[이 사업의 문서 정리 이력]' in brief and '1) ' in brief and '되돌림: 이 회차 파일은 지금' in brief and '[질문과 관련된 파일 기록]' in brief and '← 1 공통/14 타기관 협의자료/260327 캠퍼스 관리과 메일' in brief and '- 현장 사진1.jpg:' in brief, brief
+                    assert '[이 사업의 문서 정리 이력]' in brief and '1) ' in brief and '되돌림: 이 회차 파일은 지금' in brief and '[질문과 관련된 파일 기록]' in brief and '   - 1 공통/14 타기관 협의자료/260327 캠퍼스 관리과 메일 → ' in brief and '대분류별: ' in brief and '- 현장 사진1.jpg:' in brief, brief
                     assert '[현재 파일 위치]' not in brief and str(move_root) not in brief
                     expect(page.locator('#supportMessage')).to_contain_text('자동으로 붙였습니다')
                     page.locator('#supportSend').click()
