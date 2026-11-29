@@ -5695,6 +5695,55 @@ def history_archive(pid):
     return result
 
 
+SUPPORT_STOP=re.compile(r'(?:은|는|이|가|을|를|에|에서|으로|로|도|만|과|와|의|요|이요|인데|는데|해줘|줘|어디|있어|없어|갔어|갔는지|됐어|됐는지)$')
+
+
+def support_history(pid, question=''):
+    """챗봇 입력칸에 자동으로 붙일 짧은 정리 이력(2026-11-29 LIM: 문의할 때 이력은 자동으로 붙어 있어야).
+    질문에 나온 파일 이름과 맞는 이동 기록을 먼저, 그다음 최근 정리 회차 요약. 화면이 주소 길이에 맞게 앞에서부터 담는다."""
+    project=get_project(pid)
+    words=set()
+    for raw in re.findall(r'[0-9A-Za-z가-힣._()-]{2,}',str(question)):
+        for word in {SUPPORT_STOP.sub('',raw), Path(raw).stem}:  # '회의록.hwpx' → '회의록'도(같은 이름의 다른 확장자·초안)
+            if len(word)>=2 and word not in ('파일','폴더','문서','정리','이동','어디','찾아','자료'):
+                words.add(word.lower())
+    when=lambda j:str(j.get('atKst') or j.get('at') or '')[:16].replace('T',' ')
+    related,runs=[],[]
+    for journal in run_journals(pid)[:30]:
+        files=[e for e in journal.get('entries',[])+journal.get('inboxMoves',[]) if e.get('kind')!='directory']
+        moved=sum(e.get('status') in ('moved','restored','undo-blocked') for e in journal.get('entries',[]) if e.get('kind')!='directory')
+        held=len([e for e in journal.get('inboxMoves',[]) if e.get('kind')!='directory'])
+        undone=journal.get('undoAtKst')
+        if len(runs)<5:
+            runs.append('- '+when(journal)+' 정리: 이동 '+str(moved)+'개'+(', 보류 '+str(held)+'개' if held else '')
+                        +(' · 되돌림('+str(journal.get('undoFolder') or '되돌린 자료')+')' if undone else ''))
+        for e in files:
+            name=PurePosixPath(e.get('source') or '').name
+            hits=sum(w in name.lower() for w in words)
+            if not hits:
+                continue
+            score=(name.lower() in str(question).lower(), hits)  # 질문에 파일 이름이 그대로 있으면 맨 앞
+            line=('- '+name+': '+str(PurePosixPath(e.get('source') or '').parent)+' → '+(str(PurePosixPath(e.get('destination')).parent) if e.get('destination') else '보류')
+                  +' ('+when(journal)+' 정리'+(' · 되돌려 지금은 '+str(PurePosixPath(e['restoredTo']).parent) if e.get('status')=='restored' and e.get('restoredTo') else '')+')')
+            related.append((score,len(related),line))
+    related=[line for _,_,line in sorted(related,key=lambda x:(-x[0][0],-x[0][1],x[1]))[:12]]
+    # 이 사업의 문서 정리 이력 전체(오래된 회차부터): 회차마다 시각·이동·보류·되돌림과 어느 표준 폴더에 몇 개 넣었는지.
+    timeline=[]
+    for number,journal in enumerate(reversed(run_journals(pid)),1):
+        entries=[e for e in journal.get('entries',[]) if e.get('kind')!='directory' and e.get('status') in ('moved','restored','undo-blocked')]
+        held=len([e for e in journal.get('inboxMoves',[]) if e.get('kind')!='directory'])
+        head=str(number)+') '+when(journal)+' 정리 · 이동 '+str(len(entries))+'개'+(' · 보류 '+str(held)+'개(정리할 문서 모음)' if held else '')
+        if journal.get('undoAtKst'):
+            head+=' · '+str(journal['undoAtKst'])[:16].replace('T',' ')+' 되돌림 → '+str(journal.get('undoFolder') or '되돌린 자료')
+        timeline.append(head)
+        folders=collections.Counter('/'.join(PurePosixPath(e['destination']).parent.parts[:3]) for e in entries if e.get('destination'))
+        for folder,count in folders.most_common(8):
+            timeline.append('   - '+folder+': '+str(count)+'개')
+        if len(folders)>8:
+            timeline.append('   - 그 밖 '+str(len(folders)-8)+'개 폴더')
+    return {'runs':runs,'related':related,'timeline':timeline,'project':project['name']}
+
+
 def history_summary(pid, full=False):
     """A user-downloaded support handoff; no document bodies, credentials or network requests."""
     project=get_project(pid);root=root_available(project)
@@ -5704,7 +5753,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.8','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.9','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -6472,9 +6521,19 @@ def dispatch(action, payload):
             try:current = history_summary(project['id'])['text']
             except (OSError, ValueError):current = '현재 사업 폴더를 읽지 못했습니다. 최신 파일 위치는 확인되지 않았습니다. 누적 정리 이력 ZIP에서 과거 기록을 확인해주세요.'
         settings = read_json(DATA / 'ai.json', {})
-        return chatbot_support.make_report(payload, project=project, current=current,
+        history = None
+        if project:
+            try:history = support_history(project['id'], payload.get('question', ''))
+            except (OSError, ValueError):history = None
+        report = chatbot_support.make_report(payload, project=project, current=current,
             model=str(settings.get('model') or ''), configured=(DATA / 'api-key.dpapi').exists(),
             secrets=(TOKEN,), roots=(str(Path.home()), str(DATA), (project or {}).get('root','')))
+        if history:
+            roots=(str(Path.home()), str(DATA), project.get('root',''))
+            report['history'] = {k:[chatbot_support.redact(line, roots=roots, secrets=(TOKEN,)) for line in v] for k,v in history.items() if k in ('runs','related','timeline')}
+        report['chatText'] = chatbot_support.chat_text(payload, project=project, history=report.get('history'),
+                                                       roots=(str(Path.home()), str(DATA), (project or {}).get('root','')), secrets=(TOKEN,))
+        return report
     if action == '/history-archive':
         return history_archive(payload['id'])
     if action == '/history-summary':
@@ -6520,7 +6579,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.8-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.9-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':

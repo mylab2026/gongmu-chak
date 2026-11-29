@@ -854,4 +854,44 @@ class FolderPreviewInStep4(unittest.TestCase):
             app.dispatch('/folder-preview',{'plan':plan['id'],'folder':'../밖'})
 
 
+class ChatbotQuestionCarriesHistory(unittest.TestCase):
+    """2026-11-29 LIM: 챗봇 문의에 정리 이력이 자동으로 붙어야 한다. 질문의 파일 이름과 맞는 이동 기록을 먼저, 최근 회차 요약을 함께."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.base=Path(self.temp.name)
+        self.root=self.base/'사업';self.root.mkdir();data=self.base/'data';data.mkdir()
+        self.patcher=patch.object(app,'DATA',data);self.patcher.start()
+        self.gateway=patch.object(app,'gateway',side_effect=AssertionError('no AI in tests'));self.gateway.start()
+        app.SELECTIONS.clear();app.PLANS.clear();app.SELECTIONS['chat']=str(self.root)
+        tree=[{'label':app.INBOX},{'label':'4 시공단계','children':[{'label':'6 회의 및 협의기록'},{'label':'11 사진'}]}]
+        self.project=app.save_project({'selection':'chat','name':'챗봇 이력','tree':tree},False)
+        for rel in ('자료/회의록.hwpx','자료/현장 사진.jpg','자료/회의록 초안.hwpx'):
+            q=self.root/rel;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(rel.encode())
+
+    def tearDown(self):self.gateway.stop();self.patcher.stop();self.temp.cleanup()
+
+    def test_question_gets_related_moves_first_and_recent_runs_without_absolute_paths(self):
+        plan=app.make_plan(self.project['id'],False)
+        dest={'회의록.hwpx':'4 시공단계/6 회의 및 협의기록','회의록 초안.hwpx':'4 시공단계/6 회의 및 협의기록','현장 사진.jpg':'4 시공단계/11 사진'}
+        journal=app.execute_all(plan['id'],[{'id':r['id'],'destination':dest[r['name']]} for r in plan['rows']])
+        app.undo(journal['id'])
+        report=app.dispatch('/support-report',{'id':self.project['id'],'category':'찾기·모아보기','question':'회의록.hwpx 어디로 갔어?','error':'','screen':'','blocked':'','includeState':True})
+        related=report['history']['related']
+        self.assertTrue(related[0].startswith('- 회의록.hwpx: 자료 → 4 시공단계/6 회의 및 협의기록'),related)
+        self.assertIn('되돌려 지금은 0 정리할 문서 모음/되돌린 자료_',related[0])
+        self.assertTrue(any(l.startswith('- 회의록 초안.hwpx') for l in related))
+        self.assertFalse(any('현장 사진' in l for l in related))
+        self.assertEqual(len(report['history']['runs']),1);self.assertIn('이동 3개',report['history']['runs'][0]);self.assertIn('되돌림',report['history']['runs'][0])
+        self.assertNotIn(str(self.root),json.dumps(report,ensure_ascii=False))
+        self.assertIn('[현재 파일 위치]',report['text'])  # 포함을 켜면 상담자료 전체에는 들어간다
+        chat=report['chatText']  # 챗봇 입력칸 내용: 질문 + 이 사업의 정리 이력 전체 + 관련 파일. 파일 목록·폴더 구조 전체는 없음.
+        self.assertTrue(chat.startswith('회의록.hwpx 어디로 갔어?'))
+        self.assertIn('[이 사업의 문서 정리 이력]\n1) ',chat);self.assertIn('되돌림 → 0 정리할 문서 모음/되돌린 자료_',chat)
+        self.assertIn('   - 4 시공단계/6 회의 및 협의기록: 2개',chat);self.assertIn('[질문과 관련된 파일 기록]\n- 회의록.hwpx',chat)
+        self.assertNotIn('[현재 파일 위치]',chat);self.assertNotIn('[현재 폴더 구조]',chat);self.assertNotIn(str(self.root),chat)
+
+    def test_no_project_means_no_history(self):
+        report=app.dispatch('/support-report',{'id':'','category':'설치·실행','question':'설치가 안 돼요','error':'','screen':'','blocked':'','includeState':False})
+        self.assertNotIn('history',report)
+
+
 if __name__=='__main__':unittest.main()

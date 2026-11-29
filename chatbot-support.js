@@ -6,7 +6,7 @@
  +'<label for="supportCategory">문의 종류</label><select id="supportCategory">'+['설치·실행','AI 연결','계약서 등록','폴더 구조','파일 이동·보류','찾기·모아보기','되돌리기','기타'].map(x=>'<option>'+x+'</option>').join('')+'</select>'
  +'<label for="supportQuestion">어떤 도움이 필요한가요?</label><textarea id="supportQuestion" rows="3" maxlength="4000" style="width:100%" placeholder="예: 설계변경 첨부 도면이 다른 폴더로 제안됐어요."></textarea>'
  +'<label for="supportError">오류 문구 · 필요한 경우 붙여넣기</label><textarea id="supportError" rows="2" maxlength="4000" style="width:100%"></textarea>'
- +'<label><input type="checkbox" id="supportInclude">선택 사업의 현재 파일 목록·폴더 구조·계약 현황·최근 이력 포함</label>'
+ +'<label><input type="checkbox" id="supportInclude">선택 사업의 정리 이력·현재 파일 목록·폴더 구조·계약 현황 포함 (사업을 고르면 자동으로 켜짐)</label>'
  +'<p class="muted">파일명과 사업 정보도 업무정보입니다. API 키와 문서 본문은 붙여넣지 마세요. 자동 가림 후에도 아래 내용을 확인해주세요.</p>'
  +'<p id="supportMessage" role="status" style="white-space:pre-wrap"></p><button id="supportPreview">상담자료 미리보기</button>'
  +'<label for="supportText">챗봇에 전달할 내용 · 확인 후 불필요한 정보는 지울 수 있습니다</label><textarea id="supportText" rows="12" style="width:100%" disabled></textarea>'
@@ -17,9 +17,9 @@
  const invalidate=()=>{report=null;box.supportReport=null;$('#supportText').value='';$('#supportText').disabled=true;$('#supportCopy').disabled=true;$('#supportDownload').disabled=true;};
  function open(){
   if(busy)return;invalidate();msg('');
-  const ps=S.status?.projects||[];$('#supportProject').innerHTML='<option value="">사업 선택 안 함</option>'+ps.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');
-  $('#supportProject').value=ps.some(p=>p.id===S.project?.id)?S.project.id:'';
-  $('#supportInclude').checked=false;$('#supportInclude').disabled=!$('#supportProject').value;
+  const ps=S.status?.projects||[];$('#supportProject').innerHTML='<option value="">사업과 관계없는 문의 (설치·AI 연결 등)</option>'+ps.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');
+  $('#supportProject').value=ps.some(p=>p.id===S.project?.id)?S.project.id:ps.length===1?ps[0].id:'';
+  $('#supportInclude').disabled=!$('#supportProject').value;$('#supportInclude').checked=false;
   screen=$('#home').hidden?($('#heading').textContent||'화면 미확인'):'시작 화면';
   if($('#settings').open)screen='AI 연결 설정';
   if($('#collection')&&!$('#collection').hidden)screen='찾기·모아보기';
@@ -29,7 +29,7 @@
  const header=document.createElement('button');header.id='chatbotHelp';header.textContent='챗봇 도움';header.onclick=open;document.querySelector('header').appendChild(header);
  const settings=document.createElement('button');settings.id='settingsChatbotHelp';settings.textContent='챗봇 도움';settings.onclick=open;$('#settings').appendChild(settings);
  $('#supportClose').onclick=()=>{if(!busy)box.close();};box.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
- for(const id of ['supportProject','supportCategory','supportQuestion','supportError','supportInclude'])$('#'+id).addEventListener('input',()=>{invalidate();if(id==='supportProject'){$('#supportInclude').checked=false;$('#supportInclude').disabled=!$('#supportProject').value;}});
+ for(const id of ['supportProject','supportCategory','supportQuestion','supportError','supportInclude'])$('#'+id).addEventListener('input',()=>{invalidate();if(id==='supportProject'){$('#supportInclude').disabled=!$('#supportProject').value;$('#supportInclude').checked=false;}});
  $('#supportPreview').onclick=async()=>{
   if(busy)return;
   if(!$('#supportQuestion').value.trim()){msg('어떤 도움이 필요한지 한 줄로 적어주세요.');$('#supportQuestion').focus();return;}
