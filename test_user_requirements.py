@@ -706,4 +706,45 @@ class CoverAndPhotoFolderStayTogether(unittest.TestCase):
         self.assertEqual(self.files(),before)
 
 
+class UndoByRunInHistory(unittest.TestCase):
+    """2026-11-29 LIM: 정리한 날짜·시각 회차를 골라 프로그램에서 되돌린다(챗봇은 설명만). 최신 회차부터."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.base=Path(self.temp.name)
+        self.root=self.base/'사업';self.root.mkdir();data=self.base/'data';data.mkdir()
+        self.patcher=patch.object(app,'DATA',data);self.patcher.start()
+        self.gateway=patch.object(app,'gateway',side_effect=AssertionError('no AI in tests'));self.gateway.start()
+        app.SELECTIONS.clear();app.PLANS.clear();app.SELECTIONS['runs']=str(self.root)
+        tree=[{'label':app.INBOX},{'label':'1 공통','children':[{'label':'1 사업계획서'},{'label':'2 예산'}]}]
+        self.project=app.save_project({'selection':'runs','name':'회차 되돌리기','tree':tree},False)
+
+    def tearDown(self):self.gateway.stop();self.patcher.stop();self.temp.cleanup()
+
+    def files(self):
+        return {p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file() and '.gongmu-chak' not in p.parts}
+
+    def run_once(self,name,data,target):
+        p=self.root/app.INBOX/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+        plan=app.make_plan(self.project['id'],True)
+        row=next(r for r in plan['rows'] if r['name']==name)
+        return app.execute_all(plan['id'],[{'id':row['id'],'destination':target}])
+
+    def test_runs_listed_newest_first_and_undone_in_order(self):
+        first=self.run_once('계획.hwpx',b'PLAN','1 공통/1 사업계획서')
+        before1=self.files()
+        second=self.run_once('예산.xlsx',b'BUDGET','1 공통/2 예산')
+        runs=app.dispatch('/history-runs',{'id':self.project['id']})
+        self.assertEqual([r['id'] for r in runs],[second['id'],first['id']])
+        self.assertEqual([(r['moved'],r['canUndo'],r['waitNewer']) for r in runs],[(1,True,False),(1,False,True)])
+        with self.assertRaises(ValueError):
+            app.dispatch('/undo',{'id':first['id'],'fromHistory':True})
+        self.assertEqual(self.files()['1 공통/1 사업계획서/계획.hwpx'],b'PLAN')
+        app.dispatch('/undo',{'id':second['id'],'fromHistory':True})
+        self.assertEqual(self.files(),{**before1,app.INBOX+'/예산.xlsx':b'BUDGET'})
+        runs=app.dispatch('/history-runs',{'id':self.project['id']})
+        self.assertEqual([(r['restored'],r['canUndo']) for r in runs],[(1,False),(0,True)])
+        app.dispatch('/undo',{'id':first['id'],'fromHistory':True})
+        self.assertEqual(self.files(),{app.INBOX+'/계획.hwpx':b'PLAN',app.INBOX+'/예산.xlsx':b'BUDGET'})
+        self.assertTrue(all(not r['canUndo'] and not r['waitNewer'] for r in app.dispatch('/history-runs',{'id':self.project['id']})))
+
+
 if __name__=='__main__':unittest.main()

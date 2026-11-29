@@ -4800,6 +4800,32 @@ def finish_plan(plan_id):
     return result
 
 
+def run_journals(project_id):
+    journals=[j for j in (read_json(p) for p in (DATA / 'history').glob('*.json')) if j and j.get('projectId')==project_id and 'entries' in j]
+    return sorted(journals,key=lambda j:(j.get('atKst') or j.get('at') or '',j['id']),reverse=True)
+
+
+def journal_live(journal):
+    """아직 되돌리지 않은(이동 상태로 남은) 파일이 있는 회차."""
+    return any(e.get('status') in ('moved','prepared','undo-blocked') for e in journal.get('entries',[])+journal.get('inboxMoves',[]))
+
+
+def history_runs(project_id):
+    """2026-11-29(LIM): 정리 회차를 날짜·시각으로 보여 주고 프로그램 안에서 되돌린다(챗봇은 설명만).
+    되돌리기는 최신 회차부터: 뒤 회차가 같은 파일을 다시 옮겼을 수 있어서다."""
+    get_project(project_id)
+    runs=[];newer_live=False
+    for j in run_journals(project_id):
+        files=[e for e in j.get('entries',[]) if e.get('kind')!='directory']
+        count=lambda *k:sum(e.get('status') in k for e in files)
+        live=journal_live(j)
+        runs.append({'id':j['id'],'at':j.get('atKst') or j.get('at'),'moved':count('moved','prepared'),'restored':count('restored'),
+                     'blocked':count('undo-blocked'),'held':sum(e.get('status')=='moved' for e in j.get('inboxMoves',[])),
+                     'undoneAt':j.get('undoAtKst') if not live else '','canUndo':live and not newer_live,'waitNewer':live and newer_live})
+        newer_live=newer_live or live
+    return runs
+
+
 def undo(journal_id):
     path = DATA / 'history' / (valid_name(journal_id) + '.json')
     journal = read_json(path)
@@ -6478,7 +6504,15 @@ def dispatch(action, payload):
         return run_collection(payload['id'],payload['cid'])
     if action == '/collection-verify':
         return verify_collection(payload['id'],payload['cid'],payload.get('relatives'))
+    if action == '/history-runs':
+        return history_runs(payload['id'])
     if action == '/undo':
+        if payload.get('fromHistory'):
+            journal=read_json(DATA / 'history' / (valid_name(payload['id']) + '.json'))
+            if not journal:
+                fail('실행 기록을 찾을 수 없습니다.')
+            if any(r['waitNewer'] for r in history_runs(journal['projectId']) if r['id']==journal['id']):
+                fail('뒤에 정리한 회차가 남아 있습니다. 최신 회차부터 차례로 되돌려주세요.')
         return undo(payload['id'])
     fail('지원하지 않는 요청입니다.')
 

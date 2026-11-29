@@ -37,7 +37,7 @@
   const fields=['supportProject','supportCategory','supportQuestion','supportError','supportInclude'];fields.forEach(id=>$('#'+id).disabled=true);
   const blocked=typeof window.gongmuBlockedReason==='function'?window.gongmuBlockedReason():'';
   try{report=await api('/support-report',{id:$('#supportProject').value,category:$('#supportCategory').value,question:$('#supportQuestion').value,error:$('#supportError').value,screen,blocked,includeState:$('#supportInclude').checked});
-   box.supportReport=report;$('#supportText').value=report.text;$('#supportText').disabled=false;$('#supportCopy').disabled=false;$('#supportDownload').disabled=false;msg('내용을 확인한 뒤 복사하거나 내려받으세요. 과거 회차의 상세 내역은 시작 화면의 누적 정리 이력 ZIP을 이용하세요.');
+   box.supportReport=report;$('#supportText').value=report.text;$('#supportText').disabled=false;$('#supportCopy').disabled=false;$('#supportDownload').disabled=false;msg('내용을 확인한 뒤 복사하거나 내려받으세요. 과거 회차의 상세 내역은 시작 화면 ‘정리 이력·되돌리기’의 ZIP을 이용하세요. 되돌리기도 그 목록에서 합니다.');
   }catch(e){
    if(S.offline){
     /* 프로그램(로컬 서버)이 꺼져 있으면 브라우저에서 짧은 상황 요약만 만든다. 경로는 가린다. */
