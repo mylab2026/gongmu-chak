@@ -95,6 +95,50 @@ class PlainLanguageCollections(unittest.TestCase):
         self.assertEqual(len(seen),40);self.assertEqual(len(set(seen)),40)
         self.assertGreater(peak[0],1);self.assertLessEqual(peak[0],3)
 
+    def test_search_over_ten_minutes_asks_narrowing_questions_first(self):
+        # 2026-11-29 LIM: 10분 넘게 걸릴 조건이면 바로 찾지 않고 조건을 줄이는 질문을 붙인다.
+        for n in range(60):self.file(f'3 시공단계/1 도급공사/문서{n:02d}.txt','본문 '+str(n))
+        for n in range(40):self.file(f'1 공통/2 보고/2025년 보고{n:02d}.txt','본문 '+str(n))
+        app.atomic_json(app.DATA/'ai-speed.json',{'batchSeconds':120})
+        item=self.item('회의 관련 자료')
+        with patch.object(assistant,'check_batch',side_effect=AssertionError('must not start')):
+            slow=app.dispatch('/collection-search-start',{'id':self.pid,'cid':item['id']})
+        self.assertEqual(slow['status'],'tooSlow');self.assertEqual(slow['count'],100)
+        self.assertGreater(slow['estimateSec'],600)  # 17묶음/3동시 × 120초
+        place=next(q for q in slow['questions'] if q['key']=='place')
+        self.assertEqual({o['value']:o['count'] for o in place['options']},{'3 시공단계/1 도급공사':60,'1 공통/2 보고':40})
+        self.assertEqual(len(slow['facets']),100)
+        app.dispatch('/collection-narrow',{'id':self.pid,'cid':item['id'],'narrow':{'place':['1 공통/2 보고']}})
+        result=app.run_collection(self.pid,item['id'],group_contracts=False)
+        self.assertEqual(len(result['candidates']),40)
+        self.assertTrue(all(r['relative'].startswith('1 공통/2 보고/') for r in result['candidates']))
+        seen=[]
+        def fake(a,pid,it,chunk):seen.extend(r['relative'] for r in chunk);return [],[]
+        with patch.object(assistant,'check_batch',side_effect=fake):
+            job=app.dispatch('/collection-search-start',{'id':self.pid,'cid':item['id']})
+            self.assertEqual(job['status'],'running');self.assertLessEqual(job['estimateSec'],600)
+            for _ in range(200):
+                status=assistant.search_status(app,self.pid,job['id'])
+                if status['status']!='running':break
+                time.sleep(0.02)
+        self.assertEqual(len(seen),40);self.assertEqual(status['remainingSec'],0);self.assertIn('elapsedSec',status)
+        # 범위 풀기: 다시 전체. 그래도 전체 찾기(force)는 질문 없이 시작한다.
+        app.dispatch('/collection-narrow',{'id':self.pid,'cid':item['id'],'narrow':{}})
+        self.assertNotIn('narrow',next(i for i in app.saved_collections(self.pid) if i['id']==item['id'])['conditions'])
+        with patch.object(assistant,'check_batch',side_effect=lambda *a:([],[])):
+            forced=app.dispatch('/collection-search-start',{'id':self.pid,'cid':item['id'],'force':True})
+        self.assertEqual(forced['status'],'running')
+
+    def test_narrowing_keeps_cached_verdicts(self):
+        self.file('자료/a.txt','본문')
+        item=self.item('회의 관련 자료');c=item['conditions']
+        self.assertEqual(app.verify_key('h',c,{}),app.verify_key('h',{**c,'narrow':{'kind':['문서']}},{}))
+
+    def test_remaining_time_uses_measured_pace(self):
+        job={'count':60,'processed':20,'started':100.0,'estimateSec':300,'batchSeconds':30}
+        self.assertEqual(assistant.remaining_seconds(job,now=140.0),(80,40))
+        self.assertEqual(assistant.remaining_seconds({**job,'processed':0},now=110.0),(290,10))
+
     def test_clear_request_does_not_ask_for_document_type(self):
         with patch.object(app,'gateway',return_value=self.ready()) as gateway:
             result=assistant.assist(app,{'id':self.pid,'text':'지난달 시공사가 보낸 공문 중 창호 관련만'})

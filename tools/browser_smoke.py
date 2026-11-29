@@ -172,6 +172,20 @@ def main():
                     assert page.locator('[data-ctype]').count()==0
                     assert page.locator('#collectBody').inner_text().find('시공사 공문')>=0
                     page.screenshot(path=str(output/'04-conditions.png'),full_page=True)
+                    # 2026-11-29 LIM: 10분 넘게 걸릴 조건이면 질문 카드(위치·기간·종류)와 고른 뒤 예상 시간
+                    page.evaluate("()=>{Collect.slow={cid:Collect.cid,status:'tooSlow',count:120,estimateSec:1200,speed:{batchSeconds:60,batchSize:6,workers:3,slowLimit:600},pick:{},base:{},"
+                                  "facets:Array.from({length:120},(_,i)=>[i<90?'4 시공단계/1 도급공사':'1 공통/2 보고','2026',i<60?'03':'04',i%2?'문서':'사진']),"
+                                  "questions:[{key:'place',text:'어느 단계·계약 폴더에서 찾을까요?',options:[{value:'4 시공단계/1 도급공사',label:'시공단계 › 도급공사',count:90},{value:'1 공통/2 보고',label:'공통 › 보고',count:30}]},"
+                                  "{key:'kind',text:'어떤 종류의 파일인가요?',options:[{value:'문서',label:'문서',count:60},{value:'사진',label:'사진',count:60}]}]};collectRender();}")
+                    card=page.locator('#slowCard');card.wait_for(state='visible')
+                    assert '약 20분' in card.inner_text() and '질문할게요' in card.inner_text(), card.inner_text()
+                    assert page.locator('#slowNarrow').is_disabled()
+                    page.locator('[data-slow-value="1 공통/2 보고"]').click();page.locator('[data-slow-value="문서"]').click()
+                    now=page.locator('#slowNow').inner_text();assert '15건' in now and '약 1분' in now, now
+                    assert page.locator('#slowNarrow').is_enabled()
+                    page.screenshot(path=str(output/'04b-slow-questions.png'),full_page=True)
+                    result['slow_search_questions']=now
+                    page.evaluate("()=>{Collect.slow=null;collectRender();}")
                     assert page.evaluate(confirmed,move_project['id'])=={'marks':[[marked,'during']],'missing':[]}
                     page.evaluate("async pid=>{S.project=S.status.projects.find(p=>p.id===pid);S.mode='initial';S.tree=structuredClone(S.project.tree);S.type=S.project.type;S.typeConfirmed=true;$('#projectName').value=S.project.name;$('#noContracts').checked=true;S.status.prefs.autoClassify=false;Navigation.current={step:3,mode:'initial'};Navigation.trail=[{step:1,mode:'initial'},{step:2,mode:'initial'}];await openPlan();}",move_project['id'])
                     page.locator('#bulkMove').wait_for(state='visible')
