@@ -4289,6 +4289,24 @@ def execute(plan_id, choices):
     return journal
 
 
+def folder_preview(plan_id, folder, limit=500):
+    """4단계: 표준 폴더에 이미 들어 있는 파일(디스크). 이번 정리로 들어갈 파일은 화면이 정리안에서 바로 그린다."""
+    plan = get_plan(plan_id)
+    if folder not in plan['paths']:
+        fail('새 폴더 구조의 폴더를 선택해주세요.')
+    root = Path(plan['root'])
+    base = safe_path(root, folder)
+    files = []
+    if base.is_dir():
+        for path in base.rglob('*'):
+            if '.gongmu-chak' in path.parts or not path.is_file() or path.suffix.lower() == '.lnk':
+                continue
+            files.append(path.relative_to(root).as_posix())
+            if len(files) >= limit:
+                break
+    return {'folder': folder, 'existing': sorted(files), 'truncated': len(files) >= limit}
+
+
 def hold_rows(plan_id, row_ids):
     """연결도에서 '보류'를 고른 파일: 목적지를 비우고 보류로 확정한다(사용자 선택이라 자동 규칙이 덮지 않는다).
     2026-11-27부터 보류 파일은 파일 이동 실행 때 원래 폴더 경로째 '0 정리할 문서 모음'으로 옮긴다(move_held_to_inbox)."""
@@ -5686,7 +5704,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.7','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.8','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -6502,7 +6520,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.7-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.8-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':
@@ -6562,7 +6580,9 @@ def dispatch(action, payload):
     if action == '/plan-progress':
         return PROGRESS.get('plan') or {}
     if action == '/plan':
-        return make_plan(payload['id'], bool(payload.get('ongoing')))
+        plan = make_plan(payload['id'], bool(payload.get('ongoing')))
+        # 정리안을 만들며 사업 트리가 늘 수 있다(안전보건대장 대분류 자동 추가). 화면이 최신 트리로 그리도록 함께 보낸다.
+        return {**plan, 'projectTree': get_project(payload['id'])['tree']}
     if action == '/bulk-info':
         return bulk_info(payload['plan'], bool(payload.get('recheck')), bool(payload.get('retry')))
     if action == '/bulk-start':
@@ -6589,6 +6609,8 @@ def dispatch(action, payload):
         return attach_rows(payload['plan'], payload['main'], payload.get('rows'), bool(payload.get('attach', True)))
     if action == '/hold-rows':
         return hold_rows(payload['plan'], payload.get('rows'))
+    if action == '/folder-preview':
+        return folder_preview(payload['plan'], str(payload.get('folder') or ''))
     if action == '/retarget-many':
         return retarget_many(payload['plan'], payload.get('rows'), payload['destination'], str(payload.get('keepFolder') or ''))
     if action == '/execute-all':

@@ -124,6 +124,13 @@ class SafetyLedger(unittest.TestCase):
         self.assertEqual(rows['63동 학생회관 환경개선사업 (시연)/0. 기획/안전보건대장.pdf']['destination'], root + '/1 기본안전보건대장')
         self.assertFalse(rows['자료/안전보건대장/공사계획/모름.hwp']['destination'].startswith(root))  # 위치로도 모르면 넣지 않음
 
+    def test_plan_response_carries_the_tree_with_the_added_ledger_folder(self):
+        # 2026-11-29: 정리안을 만들며 안전보건대장 대분류가 생기는데 4단계 오른쪽 구조는 예전 트리로 그려 폴더가 안 보였다.
+        plan = app.dispatch('/plan', {'id': self.project['id'], 'ongoing': False})
+        labels = [n['label'] for n in plan['projectTree']]
+        self.assertTrue(any(l.endswith('안전보건대장') for l in labels), labels)
+        self.assertEqual(plan['projectTree'], app.get_project(self.project['id'])['tree'])
+
     def test_no_ledger_no_folder(self):
         for rel in list(FILES):
             (self.root / rel).unlink()
