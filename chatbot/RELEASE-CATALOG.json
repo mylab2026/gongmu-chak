@@ -1,11 +1,32 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-20",
+  "updatedAt": "2026-11-29",
   "supportBuild": "0.11.4-test / chatbot-support.1",
   "sourceBranch": "codex/chatbot-support-handoff",
   "baseCommit": "676606823a5425f62e3a11b7fcfea9572a29b011",
-  "releases": [],
+  "releases": [
+    {
+      "version": "0.11.4-test",
+      "approved": true,
+      "approvedBy": "LIM(시설지원과)",
+      "updatedAt": "2026-11-29",
+      "pageUrl": "https://github.com/mylab2026/gongmu-chak/releases/latest",
+      "downloadUrl": "https://github.com/mylab2026/gongmu-chak/releases/latest/download/GongmuChak-Windows.zip",
+      "file": "GongmuChak-Windows.zip",
+      "recommended": true,
+      "exeUrl": "https://github.com/mylab2026/gongmu-chak/releases/latest/download/GongmuChak.exe",
+      "exeNote": "서명 없음: 스마트 앱 컨트롤이 켜진 PC에서는 막힘. 막히면 ZIP 설치판 안내.",
+      "sha256": null,
+      "checksumsUrl": "https://github.com/mylab2026/gongmu-chak/releases/latest/download/SHA256SUMS.txt",
+      "install": [
+        "ZIP 내려받기",
+        "압축 풀기 전 ZIP 오른쪽 클릭 → 속성 → 차단 해제",
+        "압축 모두 풀고 설치.cmd (기존 사용자는 실행 창 닫고 업데이트.cmd)",
+        "바탕화면 '공무착착 시험판' 바로가기로 실행"
+      ]
+    }
+  ],
   "chatbotUrl": null,
   "supportContact": null,
-  "note": "설치본 승인·업로드 후 운영자가 releases에 version, approved=true, downloadUrl 또는 실제 첨부 파일명, sha256, updatedAt을 등록합니다. 빈 목록은 설치본 배포가 승인·등록되지 않았다는 뜻입니다. GitHub 소스 ZIP을 설치 파일로 안내하지 마세요."
+  "note": "GitHub 릴리스(latest)에 올린 승인 배포본. 링크는 늘 최신판을 가리킨다. sha256은 릴리스의 SHA256SUMS.txt로 확인한다. GitHub 소스 ZIP(Code → Download ZIP)은 설치 파일이 아니므로 안내하지 않는다."
 }
