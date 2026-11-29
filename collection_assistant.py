@@ -6,7 +6,10 @@ Document contents are untrusted data. These functions never move or rename files
 import json
 import copy
 import secrets
+import math
+import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -158,25 +161,116 @@ SEARCH_BATCH = 6
 SEARCH_WORKERS = 3
 
 
-def start_search(a, pid, cid):
+# 2026-11-29 LIM: 조건이 너무 넓어 10분 넘게 걸릴 검색은 바로 시작하지 않고, 조건을 좁히는 질문을 먼저 보여 준다.
+SLOW_LIMIT = 600
+DEFAULT_BATCH_SECONDS = 30.0
+DEFAULT_CALL_SECONDS = 20.0
+KIND_GROUPS = (('문서', {'.hwp','.hwpx','.pdf','.doc','.docx','.txt','.rtf'}), ('사진', {'.jpg','.jpeg','.png','.heic','.gif','.bmp','.tif','.tiff','.webp'}),
+               ('엑셀·표', {'.xls','.xlsx','.xlsm','.csv'}))
+
+
+def speed(a):
+    """최근 AI 응답 속도(초). 기록이 없으면 보수적인 기본값."""
+    record = a.read_json(a.DATA / 'ai-speed.json', {}) or {}
+    batch = record.get('batchSeconds') if isinstance(record.get('batchSeconds'), (int, float)) else DEFAULT_BATCH_SECONDS
+    call = record.get('callSeconds') if isinstance(record.get('callSeconds'), (int, float)) else DEFAULT_CALL_SECONDS
+    return {'batchSeconds': max(3.0, min(300.0, float(batch))), 'callSeconds': max(2.0, min(240.0, float(call))),
+            'batchSize': SEARCH_BATCH, 'workers': SEARCH_WORKERS, 'slowLimit': SLOW_LIMIT}
+
+
+def remember_speed(a, key, seconds):
+    if not seconds or seconds <= 0:
+        return
+    with a.LOCK:
+        record = a.read_json(a.DATA / 'ai-speed.json', {}) or {}
+        old = record.get(key)
+        record[key] = round(seconds if not isinstance(old, (int, float)) else old*0.7 + seconds*0.3, 1)
+        a.atomic_json(a.DATA / 'ai-speed.json', record)
+
+
+def estimate_seconds(count, batch_seconds):
+    batches = math.ceil(count / SEARCH_BATCH)
+    return int(math.ceil(batches / SEARCH_WORKERS) * batch_seconds)
+
+
+def kind_of(name):
+    suffix = Path(name).suffix.lower()
+    return next((label for label, group in KIND_GROUPS if suffix in group), '기타')
+
+
+def facets(rows):
+    """후보마다 [위치, 연도, 월, 종류]. 화면에서 고른 조건으로 남는 건수·시간을 바로 계산한다."""
+    out = []
+    for row in rows:
+        parts = Path(row['relative']).parent.parts
+        place = '/'.join(parts[:2]) or '(맨 위)'
+        date = str(row.get('date') or '') or str(row.get('docDate') or '')
+        m = re.match(r'(\d{4})-(\d{2})', date)
+        mtime = str(row.get('fp') or '').rpartition(':')[2]
+        if not m and mtime.isdigit():
+            stamp = time.localtime(int(mtime)/1e9)
+            m = re.match(r'(\d{4})-(\d{2})', time.strftime('%Y-%m', stamp))
+        out.append([place, m.group(1) if m else '', m.group(2) if m else '', kind_of(row['name'])])
+    return out
+
+
+def narrow_match(row, narrow):
+    place, year, month, kind = facets([row])[0]
+    checks = {'place': place, 'year': year, 'month': year+'-'+month if month else '', 'kind': kind}
+    return all(checks[key] in values for key, values in narrow.items() if values)
+
+
+def narrow_questions(rows):
+    """후보를 가장 많이 줄일 수 있는 질문(위치·기간·종류). 보기가 둘 이상 갈리는 것만."""
+    table = facets(rows)
+    questions = []
+    def ask(key, text, values, label):
+        counts = {}
+        for value in values:
+            if value:
+                counts[value] = counts.get(value, 0) + 1
+        if len(counts) < 2:
+            return
+        options = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+        questions.append({'key': key, 'text': text, 'options': [{'value': v, 'label': label(v), 'count': n} for v, n in options]})
+    ask('place', '어느 단계·계약 폴더에서 찾을까요?', [f[0] for f in table], lambda v: re.sub(r'(^|/)\d+\s+', r'\1', v).replace('/', ' › '))
+    years = [f[1] for f in table]
+    if len({y for y in years if y}) >= 2:
+        ask('year', '언제 자료인가요?', years, lambda v: v+'년')
+    else:
+        ask('month', '언제 자료인가요?', [f[1]+'-'+f[2] if f[2] else '' for f in table], lambda v: v[:4]+'년 '+str(int(v[5:]))+'월')
+    ask('kind', '어떤 종류의 파일인가요?', [f[3] for f in table], lambda v: v)
+    return table, questions
+
+
+def start_search(a, pid, cid, force=False):
     a.get_project(pid)
     item = next((i for i in a.saved_collections(pid) if i['id']==cid),None)
     if not item or not item['conditions'].get('semanticQuery'):
         a.fail('먼저 찾고 싶은 문장을 입력해주세요.')
+    result = a.run_collection(pid,cid,group_contracts=False)
+    rows = result['candidates']
+    pace = speed(a)
+    seconds = estimate_seconds(len(rows), pace['batchSeconds'])
+    if seconds > SLOW_LIMIT and not force:
+        table, questions = narrow_questions(rows)
+        return {'status': 'tooSlow', 'count': len(rows), 'estimateSec': seconds, 'speed': pace, 'facets': table,
+                'questions': questions, 'narrow': item['conditions'].get('narrow') or {}}
     jid = secrets.token_hex(16)
-    job = {'id':jid,'pid':pid,'cid':cid,'status':'running','processed':0,'count':0,'calls':0,'failed':[],'cancel':False}
+    job = {'id':jid,'pid':pid,'cid':cid,'status':'running','processed':0,'count':len(rows),'calls':0,'failed':[],'cancel':False,
+           'estimateSec':seconds,'started':time.time(),'batchSeconds':pace['batchSeconds']}
     SEARCHES[jid] = job
     def run():
         try:
-            result = a.run_collection(pid,cid,group_contracts=False)
-            rows = result['candidates'];job['count'] = len(rows)
             # 2026-11-29 LIM: 너무 오래 걸림 — 6개 묶음을 차례로 보내던 것을 3개씩 동시에 보낸다(판정 저장은 a.LOCK 안).
             counter = threading.Lock()
             def one(chunk):
                 if job['cancel']:
                     return
+                began = time.time()
                 try:
                     _,failed = check_batch(a,pid,item,chunk)
+                    remember_speed(a, 'batchSeconds', time.time()-began)
                 except Exception as error:
                     failed = [{'relative':r['relative'],'error':str(error)[:200]} for r in chunk]
                 with counter:
@@ -190,7 +284,20 @@ def start_search(a, pid, cid):
         except Exception as error:
             job.update(status='failed',error=str(error)[:300])
     threading.Thread(target=run,daemon=True).start()
-    return {'id':jid,'status':'running'}
+    return {'id':jid,'status':'running','count':len(rows),'estimateSec':seconds}
+
+
+def remaining_seconds(job, now=None):
+    """처리한 만큼의 실제 속도로 남은 시간을 다시 잰다. 처음에는 시작 전 추정."""
+    now = now or time.time()
+    elapsed = max(0.0, now - job.get('started', now))
+    left = max(0, job['count'] - job['processed'])
+    if not left:
+        return 0, int(elapsed)
+    if job['processed']:
+        rate = elapsed / job['processed']
+        return int(rate*left), int(elapsed)
+    return int(max(0, job.get('estimateSec', 0) - elapsed)) or int(job.get('batchSeconds', DEFAULT_BATCH_SECONDS)), int(elapsed)
 
 
 def search_status(a, pid, jid, cancel=False):
@@ -198,4 +305,5 @@ def search_status(a, pid, jid, cancel=False):
     if not job or job['pid'] != pid:
         a.fail('현재 사업의 검색을 다시 시작해주세요.')
     if cancel:job['cancel']=True
-    return {k:v for k,v in job.items() if k not in ('cancel','pid')}
+    remaining, elapsed = remaining_seconds(job)
+    return {**{k:v for k,v in job.items() if k not in ('cancel','pid')}, 'remainingSec': remaining, 'elapsedSec': elapsed}

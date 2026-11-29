@@ -9,7 +9,7 @@ const collectStyle=document.createElement('style');collectStyle.textContent=`
 #home .choices{grid-template-columns:repeat(2,1fr)}
 #collection .ctabs{align-items:flex-start}#collection .export-tab{max-width:32rem}#collection #exportUsageHint{font-size:14px;line-height:1.5;margin:6px 0 0}
 #collection textarea{box-sizing:border-box;width:100%;min-height:100px;font:inherit;padding:12px;border:1px solid #bdcbe3;border-radius:8px}
-#collection .assist-question{padding:14px;border-left:4px solid #345fe2;background:#eef4ff;margin:12px 0}
+#collection .slow-card{border:2px solid #f0b429;background:#fffbeb}#collection .slow-card>strong{font-size:1.1em;color:#8a5a00}#collection .slow-card .assist-question{background:#fff}#collection .slow-card .chips button small{color:#667085;margin-left:4px}#collection .assist-question{padding:14px;border-left:4px solid #345fe2;background:#eef4ff;margin:12px 0}
 #collection .ctabs button[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
 #collection .chips button{min-height:34px;padding:5px 14px;border-radius:999px;font-size:var(--fs-help)}
 #collection .chips button[aria-pressed=true]{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-ink);font-weight:700}
@@ -114,9 +114,11 @@ function collectSaved(){const list=Collect.data.collections||[],r=Collect.run;
   if(d.id)out+=' <button id="draftDelete">이 모아보기 삭제</button>';
   out+='</div>';
  }
+ if(Collect.slow&&Collect.slow.cid===Collect.cid)out+=slowCard();
  if(r){const e=r.estimate;if(r.excludedEmployment)out+='<p class="muted">근로계약서 '+r.excludedEmployment+'건은 제외했습니다.</p>';let summary=r.collection.conditions.text||r.collection.name;
   try{summary=JSON.parse(r.collection.conditions.semanticQuery).summary||summary;}catch{}
   out+='<div class="card"><b>'+esc(r.collection.name)+'</b><p>'+esc(summary)+'</p><p class="muted">확인한 문서 '+e.cached+'건 · 아직 확인하지 않은 문서 '+e.candidates+'건</p>'+(r.scopeNote?'<p class="scope-note">📁 '+esc(r.scopeNote)+'</p>':'')
+   +(r.collection.conditions.narrow&&Object.keys(r.collection.conditions.narrow).length?'<p class="muted">좁힌 범위: '+esc(Object.entries(r.collection.conditions.narrow).map(([k,v])=>({place:'위치',year:'연도',month:'월',kind:'종류'}[k]||k)+' '+v.map(x=>k==='place'?x.replace(/(^|\/)\d+\s+/g,'$1').replace('/',' › '):x).join(', ')).join(' · '))+' <button id="clearNarrow">범위 풀기</button></p>':'')
    +(r.collection.conditions.unresolved?'<p class="warn">아직 모호한 조건: '+esc(r.collection.conditions.unresolved)+' · 단정하지 않고 확인 필요로 표시합니다.</p>':'')
    +(e.candidates?'<button id="verifyRun">'+(r.collection.conditions.semanticQuery?'남은 문서 계속 찾기':'AI로 후보 확인')+'</button>':'')+' <button id="editCollection">문장으로 조건 바꾸기</button>'
    +(r.failed?.length?'<p class="warn">'+r.failed.length+'건은 본문을 읽지 못했거나 AI 확인에 실패했습니다. 누락된 일치 자료가 있을 수 있으니 원본을 확인해주세요.</p>':'')+'</div>';
@@ -128,14 +130,19 @@ function collectSaved(){const list=Collect.data.collections||[],r=Collect.run;
 }
 const collectionStop=document.createElement('button');collectionStop.id='stopCollectionSearch';collectionStop.hidden=true;collectionStop.textContent='찾기 중단';$('#busy').appendChild(collectionStop);
 collectionStop.onclick=async()=>{if(Collect.job){collectionStop.disabled=true;await api('/collection-search-cancel',{id:collectId(),job:Collect.job});}};
-async function runAssistedSearch(){
+async function runAssistedSearch(force=false){
  const id=collectId(),cid=Collect.cid,generation=Collect.generation;
- const job=await api('/collection-search-start',{id,cid});Collect.job=job.id;collectionStop.hidden=false;collectionStop.disabled=false;
- try{while(generation===Collect.generation){const status=await api('/collection-search-status',{id,job:job.id});$('#busyText').textContent='문서 내용을 확인하는 중 · '+status.processed+' / '+status.count+'건';
+ const job=await api('/collection-search-start',{id,cid,force});
+ if(job.status==='tooSlow'){Collect.slow={...job,cid,pick:{},base:job.narrow||{}};collectRender();return;}
+ Collect.job=job.id;collectionStop.hidden=false;collectionStop.disabled=false;
+ try{while(generation===Collect.generation){const status=await api('/collection-search-status',{id,job:job.id});
+  const percent=status.count?status.processed/status.count*100:0;
+  busyProgress({text:'문서 내용을 확인하는 중 · '+status.processed+' / '+status.count+'건',percent,elapsed:status.elapsedSec,remaining:status.remainingSec,
+   detail:'예상 대기 시간: 처음 '+slowMinutes(status.estimateSec||0),note:'멈춘 것이 아닙니다. 중단해도 확인한 문서 판정은 남습니다.'});
   if(status.status==='failed')throw Error(status.error||'문서 확인을 마치지 못했습니다.');
   if(['done','cancelled'].includes(status.status)){Collect.run=status.run;collectRender();return;}
   await new Promise(resolve=>setTimeout(resolve,500));
- }}finally{if(Collect.job===job.id)Collect.job=null;collectionStop.hidden=true;}
+ }}finally{if(Collect.job===job.id)Collect.job=null;collectionStop.hidden=true;busyProgress(null);}
 }
 async function runSaved(){Collect.run=await api('/collection-run',{id:collectId(),cid:Collect.cid});collectRender();
  if(Collect.run.collection.conditions.semanticQuery&&Collect.run.candidates.length)await runAssistedSearch();
@@ -150,7 +157,25 @@ async function findAssisted(answer){
   Collect.cid=result.collection.id;Collect.data.collections=[...(Collect.data.collections||[]).filter(c=>c.id!==Collect.cid),result.collection];Collect.draft=null;await runSaved();
  });
 }
+/* 2026-11-29 LIM: 10분 넘게 걸릴 조건이면 바로 찾지 않고 조건을 좁히는 질문을 붙인다. */
+function slowMinutes(sec){return sec<60?'1분 이내':'약 '+Math.ceil(sec/60)+'분';}
+function slowEstimate(count){const s=Collect.slow.speed;return Math.ceil(Math.ceil(count/s.batchSize)/s.workers)*s.batchSeconds;}
+function slowCount(){const pick=Collect.slow.pick,keys={place:0,year:1,month:-1,kind:3};
+ return Collect.slow.facets.filter(f=>Object.entries(pick).every(([k,v])=>!v.length||v.includes(k==='month'?(f[2]?f[1]+'-'+f[2]:''):f[keys[k]]))).length;}
+function slowCard(){const w=Collect.slow,n=slowCount(),sec=slowEstimate(n),picked=Object.values(w.pick).some(v=>v.length),fast=sec<=w.speed.slowLimit;
+ return '<div class="card slow-card" id="slowCard"><strong>이 조건으로는 문서 검토에 '+slowMinutes(w.estimateSec)+'('+w.count+'건) 걸려서 질문할게요</strong>'
+  +'<p class="muted">10분 이상 걸리는 검색은 바로 시작하지 않습니다. 아래에서 해당하는 것을 고르면 확인할 문서가 줄어듭니다. 여러 개를 골라도 됩니다.</p>'
+  +w.questions.map(q=>'<div class="assist-question"><b>'+esc(q.text)+'</b><div class="chips">'+q.options.map(o=>'<button data-slow-key="'+esc(q.key)+'" data-slow-value="'+esc(o.value)+'" aria-pressed="'+((w.pick[q.key]||[]).includes(o.value))+'">'+esc(o.label)+' <small>'+o.count+'건</small></button>').join('')+'</div></div>').join('')
+  +'<p id="slowNow" class="'+(fast?'success':'warn')+'">'+(picked?'고른 조건: '+n+'건 · 예상 '+slowMinutes(sec)+(fast?'':' · 조금 더 좁혀 주세요'):'아직 고른 조건이 없습니다.')+'</p>'
+  +'<div class="row"><button class="primary" id="slowNarrow"'+(picked&&n?'':' disabled')+'>좁힌 조건으로 찾기'+(picked?' ('+n+'건 · '+slowMinutes(sec)+')':'')+'</button><button id="slowForce">그래도 전체 찾기 ('+slowMinutes(w.estimateSec)+')</button><button id="slowRewrite">문장 다시 쓰기</button></div></div>';}
+function wireSlow(){if(!$('#slowCard'))return;
+ $$('[data-slow-key]').forEach(b=>b.onclick=()=>{const k=b.dataset.slowKey,v=b.dataset.slowValue,list=Collect.slow.pick[k]=Collect.slow.pick[k]||[];const i=list.indexOf(v);if(i>=0)list.splice(i,1);else list.push(v);collectRender();});
+ $('#slowNarrow').onclick=()=>task('조건을 좁혀 저장하는 중…',async()=>{const narrow={...Collect.slow.base};Object.entries(Collect.slow.pick).forEach(([k,v])=>{if(v.length)narrow[k]=v;});await api('/collection-narrow',{id:collectId(),cid:Collect.cid,narrow});Collect.slow=null;await runSaved();});
+ $('#slowForce').onclick=async()=>{if(!await ask('전체를 찾을까요?','예상 '+slowMinutes(Collect.slow.estimateSec)+' 걸립니다. 찾는 동안 ‘찾기 중단’으로 멈출 수 있고, 확인한 문서 판정은 남습니다.'))return;Collect.slow=null;await task('문서 내용을 확인하는 중…',()=>runAssistedSearch(true));};
+ $('#slowRewrite').onclick=()=>{const c=Collect.run?.collection;Collect.slow=null;Collect.draft={id:Collect.cid,text:c?.conditions?.text||''};collectRender();};}
 function wireSaved(){
+ wireSlow();
+ const clear=$('#clearNarrow');if(clear)clear.onclick=()=>task('범위를 푸는 중…',async()=>{await api('/collection-narrow',{id:collectId(),cid:Collect.cid,narrow:{}});await runSaved();});
  $$('[data-cid]').forEach(b=>b.onclick=()=>task('모아보는 중…',async()=>{Collect.generation++;Collect.cid=b.dataset.cid;Collect.draft=null;await runSaved();}));
  const n=$('#newCollection');if(n)n.onclick=()=>{Collect.generation++;Collect.draft={text:''};Collect.run=null;Collect.cid='';collectRender();};
  const parse=$('#draftParse');if(parse)parse.onclick=()=>{Collect.generation++;return findAssisted();};
