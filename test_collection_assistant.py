@@ -58,6 +58,43 @@ class PlainLanguageCollections(unittest.TestCase):
         self.assertEqual([r['relative'] for r in result['candidates']],['옛 폴더/시공사 공문.txt'])
         self.assertNotIn('scopeNote',result)
 
+    def test_dogeup_letter_request_is_scoped_and_skips_files_that_cannot_be_letters(self):
+        # 2026-11-29 LIM: '도급공사 공문 조회'가 76건을 다 확인해 너무 오래 걸림(엑셀·발표자료까지).
+        p=app.get_project(self.pid)
+        p['tree']=[{'label':app.INBOX},{'label':'3 시공단계','children':[{'label':'1 도급공사','children':[{'label':'3 착공계'},{'label':'14 기타공문'},{'label':'15 작업일보'}]}]}]
+        app.store_project(p)
+        for name in ('3 시공단계/1 도급공사/3 착공계/착공계 제출.txt','3 시공단계/1 도급공사/14 기타공문/회신.txt',
+                     '3 시공단계/1 도급공사/14 기타공문/붙임1_조치계획.xlsx','3 시공단계/1 도급공사/14 기타공문/중간보고자료.pptx',
+                     '3 시공단계/1 도급공사/14 기타공문/공문 스캔.jpg','3 시공단계/1 도급공사/15 작업일보/일보.txt'):
+            self.file(name,'수신 가상대학교 발신 가상건설 문서번호 가상-1 제목 '+name)
+        item=self.item('도급공사 공문 조회')
+        item['conditions']['officialOnly']=True;app.save_collection(self.pid,item)
+        result=app.run_collection(self.pid,item['id'],group_contracts=False)
+        self.assertEqual(sorted(r['relative'] for r in result['candidates']),
+                         ['3 시공단계/1 도급공사/14 기타공문/공문 스캔.jpg','3 시공단계/1 도급공사/14 기타공문/회신.txt','3 시공단계/1 도급공사/3 착공계/착공계 제출.txt'])
+        self.assertIn('기타공문',result['scopeNote'])
+
+    def test_search_checks_batches_in_parallel_but_at_most_three_at_once(self):
+        import threading,time
+        for n in range(40):self.file(f'자료/문서{n:02d}.txt','본문 '+str(n))
+        item=self.item('회의 관련 자료')
+        active=[0];peak=[0];seen=[];lock=threading.Lock()
+        def fake(a,pid,it,chunk):
+            with lock:active[0]+=1;peak[0]=max(peak[0],active[0]);seen.extend(r['relative'] for r in chunk)
+            time.sleep(0.05)
+            with lock:active[0]-=1
+            return [],[]
+        with patch.object(assistant,'check_batch',side_effect=fake):
+            job=assistant.start_search(app,self.pid,item['id'])
+            for _ in range(200):
+                status=assistant.search_status(app,self.pid,job['id'])
+                if status['status']!='running':break
+                time.sleep(0.05)
+        self.assertEqual(status['status'],'done',status)
+        self.assertEqual((status['processed'],status['count']),(40,40))
+        self.assertEqual(len(seen),40);self.assertEqual(len(set(seen)),40)
+        self.assertGreater(peak[0],1);self.assertLessEqual(peak[0],3)
+
     def test_clear_request_does_not_ask_for_document_type(self):
         with patch.object(app,'gateway',return_value=self.ready()) as gateway:
             result=assistant.assist(app,{'id':self.pid,'text':'지난달 시공사가 보낸 공문 중 창호 관련만'})

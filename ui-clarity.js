@@ -235,7 +235,7 @@ const stepIcons={folderStep:'folder',projectStep:'building',contractStep:'contra
 /* 시작 화면 카드·제목 아이콘 */
 const choiceIcons={initialButton:'folder',ongoingButton:'refresh',findButton:'search',collectButton:'grid'};
 $$('#home .choices button').forEach(b=>{const name=choiceIcons[b.id];if(!name||b.querySelector('.choice-ic'))return;b.innerHTML='<span class="choice-ic">'+svg(name,24)+'</span><span class="choice-tx">'+b.innerHTML+'</span>';});
-const titleIcons={'등록된 사업':'building','누적 정리 이력':'archive','폴더 구조':'tree','사업유형 선택':'tree','사업 이름':'building'};
+const titleIcons={'등록된 사업':'building','누적 정리 이력':'archive','정리 이력·되돌리기':'archive','폴더 구조':'tree','사업유형 선택':'tree','사업 이름':'building'};
 function titleIcon(el){if(!el||el.querySelector('svg'))return;const name=titleIcons[el.textContent.trim()];if(!name)return;el.classList.add('card-title');el.insertAdjacentHTML('afterbegin',svg(name,20));}
 $$('#home .card > h2, #treeStep .card > strong, #treeStep .card .row > strong, label[for=projectName]').forEach(titleIcon);
 

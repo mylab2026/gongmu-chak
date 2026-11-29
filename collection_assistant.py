@@ -7,6 +7,7 @@ import json
 import copy
 import secrets
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SESSIONS = {}
@@ -153,6 +154,10 @@ def check_batch(a, pid, item, rows):
     return done, failed
 
 
+SEARCH_BATCH = 6
+SEARCH_WORKERS = 3
+
+
 def start_search(a, pid, cid):
     a.get_project(pid)
     item = next((i for i in a.saved_collections(pid) if i['id']==cid),None)
@@ -165,15 +170,20 @@ def start_search(a, pid, cid):
         try:
             result = a.run_collection(pid,cid,group_contracts=False)
             rows = result['candidates'];job['count'] = len(rows)
-            for offset in range(0,len(rows),6):
-                if job['cancel']:break
-                chunk = rows[offset:offset+6]
+            # 2026-11-29 LIM: 너무 오래 걸림 — 6개 묶음을 차례로 보내던 것을 3개씩 동시에 보낸다(판정 저장은 a.LOCK 안).
+            counter = threading.Lock()
+            def one(chunk):
+                if job['cancel']:
+                    return
                 try:
                     _,failed = check_batch(a,pid,item,chunk)
-                    job['failed'].extend(failed)
                 except Exception as error:
-                    job['failed'].extend({'relative':r['relative'],'error':str(error)[:200]} for r in chunk)
-                job['calls'] += 1;job['processed'] += len(chunk)
+                    failed = [{'relative':r['relative'],'error':str(error)[:200]} for r in chunk]
+                with counter:
+                    job['failed'].extend(failed);job['calls'] += 1;job['processed'] += len(chunk)
+            chunks = [rows[offset:offset+SEARCH_BATCH] for offset in range(0,len(rows),SEARCH_BATCH)]
+            with ThreadPoolExecutor(max_workers=SEARCH_WORKERS, thread_name_prefix='gongmu-collect') as pool:
+                list(pool.map(one, chunks))
             job['run'] = a.run_collection(pid,cid)
             job['run']['failed'] = job['failed']
             job['status'] = 'cancelled' if job['cancel'] else 'done'
