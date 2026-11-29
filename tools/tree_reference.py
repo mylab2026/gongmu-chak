@@ -41,9 +41,14 @@ def render():
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding='utf-8')  # Windows 콘솔(cp1252 등)에서 한글 출력이 깨지지 않게
+        except (AttributeError, ValueError):
+            pass
     text = render()
     if '--check' in sys.argv:
-        if not TARGET.is_file() or TARGET.read_text(encoding='utf-8') != text:
+        if not TARGET.is_file() or TARGET.read_text(encoding='utf-8').replace('\r\n', '\n') != text:
             raise SystemExit('chatbot/TREE-REFERENCE.md가 templates.json과 다릅니다. python tools/tree_reference.py 로 갱신하세요.')
         print('TREE-REFERENCE.md 최신')
         return
