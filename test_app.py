@@ -764,6 +764,35 @@ class FileOperations(unittest.TestCase):
         self.assertEqual(found, boards)  # 빠뜨린 사진 없이 모두
         self.assertEqual({r['name'] for r in app.search_files(self.project['id'], '게시판')['results']}, boards)  # 이제 키워드로도
 
+    def test_checked_files_download_together_as_one_zip_and_originals_stay(self):
+        # 2026-11-29 LIM: 필요한 파일을 체크해 한꺼번에 내려받기. 사업 폴더 기준 경로 유지, 원본 그대로, 밖 경로 거부.
+        import zipfile, io
+        files = {'3 시공단계/공문/착공계.hwp': b'A', '3 시공단계/사진/게시판.jpg': b'B', '4 준공/게시판.jpg': b'C'}
+        for rel, body in files.items():
+            p = self.root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(body)
+        before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
+        server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{server.server_port}'
+        def post(body):
+            request = urllib.request.Request(base + '/download-zip', data=json.dumps(body).encode(), method='POST',
+                headers={'Content-Type': 'application/json', 'X-App-Token': app.TOKEN, 'Host': f'127.0.0.1:{server.server_port}'})
+            return urllib.request.urlopen(request, timeout=10)
+        try:
+            with post({'id': self.project['id'], 'relatives': list(files)}) as response:
+                data = response.read(); disposition = response.headers['Content-Disposition']
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                self.assertEqual({n: archive.read(n) for n in archive.namelist()}, files)  # 같은 이름(게시판.jpg)도 경로로 구분
+            self.assertIn('.zip', urllib.parse.unquote(disposition))
+            self.assertEqual({p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}, before)
+            self.assertFalse(list((app.DATA / 'downloads').glob('*.zip')))  # 보낸 뒤 임시 ZIP은 지움
+            with self.assertRaises(urllib.error.HTTPError):
+                post({'id': self.project['id'], 'relatives': ['../밖.txt']})
+            with self.assertRaises(urllib.error.HTTPError):
+                post({'id': self.project['id'], 'relatives': []})
+        finally:
+            server.shutdown(); server.server_close()
+
     def test_found_file_can_be_downloaded_as_a_copy(self):
         path = self.root / '3 시공단계/공문/착공계 제출.hwp'; path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b'SYNTHETIC HWP')
         server = app.ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)

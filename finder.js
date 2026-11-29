@@ -1,8 +1,13 @@
 // 문서 어디 있지?: PC에서 만든 색인으로 먼저 찾고, AI는 사용자가 누를 때만 후보를 다시 고릅니다.
-const Finder={project:null};
+const Finder={project:null,picked:new Map()};
 const finderStyle=document.createElement('style');finderStyle.textContent=`
 #home .choices{grid-template-columns:repeat(3,1fr)}
 #finder .finder-result{margin:10px 0;display:grid;grid-template-columns:132px minmax(0,1fr);gap:16px;align-items:start}
+#finder .f-pick{display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-meta,13px);color:var(--ink-2,#344054);cursor:pointer;margin-left:auto}
+#finder .f-pick input{width:18px;height:18px}
+#finder .finder-result.picked{outline:2px solid #345fe2;outline-offset:-2px}
+#finder .finder-pickbar{position:sticky;bottom:12px;z-index:5;display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0;padding:12px 16px;border-radius:12px;background:#345fe2;color:#fff;box-shadow:0 6px 18px rgba(16,24,40,.18)}
+#finder .finder-pickbar button{background:#fff;color:#1d3fa8;border-color:#fff}#finder .finder-pickbar button.ghost{background:transparent;color:#fff}
 #finder .finder-result.is-photo{grid-template-columns:220px minmax(0,1fr)}
 #finder .f-thumb{width:100%;aspect-ratio:3/4;display:grid;place-items:center;border:1px solid #dbe3f0;border-radius:10px;background:#f4f6fa;color:#8a94a8;font-weight:700;overflow:hidden}
 #finder .is-photo .f-thumb{aspect-ratio:4/3}#finder .f-thumb img{width:100%;height:100%;object-fit:cover;display:block}
@@ -27,14 +32,14 @@ finder.innerHTML='<button id="finderBack">뒤로가기</button><h1>문서 어디
 +'<div class="card finder-ask"><label for="finderAsk">AI에게 물어보기 <span class="pill">문장으로 자세히</span></label>'
 +'<textarea id="finderAsk" rows="3" placeholder="예: 11월에 받은 학생회관 누수 관련 현장 사진이랑 보수 요청 공문 찾아줘"></textarea>'
 +'<div class="row"><button class="primary" id="finderAI">AI로 찾기</button><span class="muted">사진은 한 번에 60장씩 보고, 남으면 ‘계속 찾기’로 더 봅니다 · 기간·장소·종류를 자세히 적을수록 빨리 찾아요</span></div></div></div>'
-+'<div id="finderAIResults"></div><div id="finderResults"></div>';
++'<div id="finderAIResults"></div><div id="finderResults"></div><div id="finderPickBar" class="finder-pickbar" hidden></div>';
 $('#home').after(finder);$('#finderBack').onclick=()=>goHome();
 const finderBaseShow=show;show=function(step){finder.hidden=true;return finderBaseShow(step);};
 const finderBaseHome=goHome;goHome=function(){finder.hidden=true;return finderBaseHome();};
 function finderMark(text,terms){let out=esc(text);for(const term of terms){if(!term)continue;const pattern=esc(term).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');out=out.replace(new RegExp(pattern,'gi'),m=>'<mark>'+m+'</mark>');}return out;}
 async function finderInfo(){const id=$('#finderProject').value;if(!id){$('#finderIndexInfo').textContent='';return null;}const info=await api('/index-info',{id});$('#finderIndexInfo').textContent=info.builtAt?'마지막 색인 '+info.builtAt+' · 파일 '+info.count+'개 · 내용을 읽은 문서 '+info.withText+'개':'아직 색인이 없습니다. 처음 한 번은 문서 수에 따라 몇 분 걸릴 수 있습니다.';return info;}
 async function finderIndex(){const id=$('#finderProject').value;if(!id)throw Error('사업을 먼저 선택해주세요.');const job=await api('/index-start',{id});while(true){const status=await api('/index-status',{job:job.id});$('#busyText').textContent='문서 색인 중 · '+status.processed+' / '+(status.count||'?')+'개 · 새로 읽은 문서 '+status.read+'개';if(status.status==='done')break;if(['failed','cancelled'].includes(status.status))throw Error(status.error||'색인을 마치지 못했습니다.');await new Promise(resolve=>setTimeout(resolve,700));}return finderInfo();}
-function finderCard(r,terms,ai){const ext=(r.name.split('.').pop()||'').toUpperCase(),photo=r.kind==='사진';return '<article class="card finder-result'+(ai?' finder-ai':'')+(photo?' is-photo':'')+'"><div class="f-thumb" data-fthumb="'+esc(r.relative)+'">'+esc(ext)+'</div><div class="f-body"><div class="row"><strong>'+finderMark(r.name,terms)+'</strong>'+(r.kind?'<span class="pill">'+esc(r.kind)+'</span>':'')+(ai?'<span class="pill">AI 추천 · 확신 '+Math.round((r.confidence||0)*100)+'%</span>':'')+'</div><div class="path">'+finderMark(r.folder,terms)+'</div>'+(ai&&r.aiReason?'<p>'+esc(r.aiReason)+'</p>':'')+(r.snippet?'<p class="muted">'+finderMark(r.snippet,terms)+'</p>':'')+'<p class="muted">'+esc((r.reasons||[]).join(' · '))+'</p><div class="row"><button data-open-file="'+esc(r.relative)+'">파일 열기</button><button data-reveal-file="'+esc(r.relative)+'">폴더에서 보기</button><button data-download-file="'+esc(r.relative)+'" data-download-name="'+esc(r.name)+'">내려받기</button></div></div></article>';}
+function finderCard(r,terms,ai){const ext=(r.name.split('.').pop()||'').toUpperCase(),photo=r.kind==='사진';return '<article class="card finder-result'+(ai?' finder-ai':'')+(photo?' is-photo':'')+(Finder.picked.has(r.relative)?' picked':'')+'"><div class="f-thumb" data-fthumb="'+esc(r.relative)+'">'+esc(ext)+'</div><div class="f-body"><div class="row"><strong>'+finderMark(r.name,terms)+'</strong>'+(r.kind?'<span class="pill">'+esc(r.kind)+'</span>':'')+(ai?'<span class="pill">AI 추천 · 확신 '+Math.round((r.confidence||0)*100)+'%</span>':'')+'<label class="f-pick"><input type="checkbox" data-pick="'+esc(r.relative)+'" data-pick-name="'+esc(r.name)+'"'+(Finder.picked.has(r.relative)?' checked':'')+'>선택</label></div><div class="path">'+finderMark(r.folder,terms)+'</div>'+(ai&&r.aiReason?'<p>'+esc(r.aiReason)+'</p>':'')+(r.snippet?'<p class="muted">'+finderMark(r.snippet,terms)+'</p>':'')+'<p class="muted">'+esc((r.reasons||[]).join(' · '))+'</p><div class="row"><button data-open-file="'+esc(r.relative)+'">파일 열기</button><button data-reveal-file="'+esc(r.relative)+'">폴더에서 보기</button><button data-download-file="'+esc(r.relative)+'" data-download-name="'+esc(r.name)+'">내려받기</button></div></div></article>';}
 // 2026-11-28 LIM: 찾은 결과도 모아보기처럼 미리보기(사진·PDF). 한 번 불러온 것은 다시 부르지 않는다.
 const finderThumbCache=new Map();
 function finderThumbs(){const queue=$$('[data-fthumb]');let active=0;const id=$('#finderProject').value;
@@ -56,7 +61,20 @@ function finderRender(result){const terms=result.terms||[];Finder.last=result;
  $$('[data-open-file]').forEach(b=>b.onclick=()=>task('파일 여는 중…',()=>api('/open',{id:$('#finderProject').value,relative:b.dataset.openFile,reveal:false})));
  $$('[data-reveal-file]').forEach(b=>b.onclick=()=>task('폴더 여는 중…',()=>api('/open',{id:$('#finderProject').value,relative:b.dataset.revealFile,reveal:true})));
  $$('[data-download-file]').forEach(b=>b.onclick=()=>task('파일 내려받는 중…',()=>finderDownload(b.dataset.downloadFile,b.dataset.downloadName)));
- bindPhotoRounds();finderThumbs();}
+ bindPhotoRounds();bindPicks();finderThumbs();}
+/* 2026-11-29 LIM: 필요한 파일을 체크해 한꺼번에 내려받기(사본 ZIP, 사업 폴더 기준 경로 유지). 체크는 다시 찾거나 계속 찾기를 눌러도 남는다. */
+function renderPickBar(){const bar=$('#finderPickBar');if(!bar)return;const n=Finder.picked.size,visible=$$('[data-pick]').length;
+ bar.hidden=!n&&!visible;if(bar.hidden)return;
+ bar.innerHTML='<b>'+(n?'선택 '+n+'개':'필요한 파일을 체크하세요')+'</b><button id="finderPickDownload"'+(n?'':' disabled')+'>선택한 파일 모두 내려받기</button><button class="ghost" id="finderPickAll">보이는 결과 모두 선택</button>'+(n?'<button class="ghost" id="finderPickClear">선택 해제</button>':'');
+ $('#finderPickAll').onclick=()=>{$$('[data-pick]').forEach(b=>Finder.picked.set(b.dataset.pick,b.dataset.pickName));syncPicks();};
+ if($('#finderPickClear'))$('#finderPickClear').onclick=()=>{Finder.picked.clear();syncPicks();};
+ $('#finderPickDownload').onclick=()=>task('선택한 파일 '+n+'개를 묶는 중…',()=>finderDownloadMany([...Finder.picked.keys()]));}
+function syncPicks(){$$('[data-pick]').forEach(b=>{b.checked=Finder.picked.has(b.dataset.pick);b.closest('.finder-result')?.classList.toggle('picked',b.checked);});renderPickBar();}
+function bindPicks(){$$('[data-pick]').forEach(b=>b.onchange=()=>{b.checked?Finder.picked.set(b.dataset.pick,b.dataset.pickName):Finder.picked.delete(b.dataset.pick);syncPicks();});renderPickBar();}
+async function finderDownloadMany(relatives){let response;try{response=await fetch('/download-zip',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':TOKEN},body:JSON.stringify({id:$('#finderProject').value,relatives})});}catch(e){throw Error('프로그램과 연결이 끊겼습니다. 실행 창을 확인해주세요.');}
+ if(!response.ok){let message='파일을 내려받지 못했습니다.';try{message=(await response.json()).error||message;}catch(e){}throw Error(message);}
+ const disposition=response.headers.get('Content-Disposition')||'',m=/filename\*=UTF-8''([^;]+)/.exec(disposition),name=m?decodeURIComponent(m[1]):'공무착착_선택파일.zip';
+ const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
 /* 2026-11-29 LIM: 사진 찾기가 빠뜨림 — AI가 한 번에 사진 12장만 봤다(0.11.10부터 60장). '계속 찾기'로 아직 안 본 사진을 더 보고, 차수별로 찾은 결과를 쌓아 보여 준다. */
 function photoRoundsHtml(){const rounds=Finder.rounds||[],left=Finder.remaining||0;if(!rounds.length&&!left)return '';
  const pace=Finder.pace||{},batch=Math.min(left,60),sec=Math.round((pace.callSeconds||20)*1.3);
@@ -70,9 +88,9 @@ function bindPhotoRounds(){const more=$('#finderPhotoMore');if(!more)return;more
    finderRender({...Finder.last,moreRound:true});const last=$$('.finder-round').pop();last?.scrollIntoView?.({block:'start',behavior:'smooth'});}
   finally{clearInterval(timer);busyProgress(null);}});}
 function finderDiagram(){const project=S.status.projects.find(p=>p.id===$('#finderProject').value);$('#finderDiagram').innerHTML=project?structureDiagram(project.tree,true):'';$$('[data-browse]').forEach(b=>b.onclick=()=>task('폴더 문서 확인 중…',async()=>{finderRender(await api('/browse',{id:$('#finderProject').value,folder:b.dataset.browse}));}));}
-function finderClear(){$('#finderResults').innerHTML='';$('#finderAIResults').innerHTML='';}
+function finderClear(){$('#finderResults').innerHTML='';$('#finderAIResults').innerHTML='';renderPickBar();}
 findButton.onclick=()=>task('등록된 사업 확인 중…',async()=>{await refresh();clearError();$('#home').hidden=true;$('#wizard').hidden=true;finder.hidden=false;const list=S.status.projects;$('#finderProject').innerHTML=list.length?list.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join(''):'<option value="">등록된 사업이 없습니다 · 처음 문서 정리로 등록해주세요</option>';$('#finderProject').value=Finder.project&&list.some(p=>p.id===Finder.project)?Finder.project:(list[0]?.id||'');finderClear();finderDiagram();if(list.length)await finderIndex();$('#finderQuery').focus();});
-$('#finderProject').onchange=()=>task('문서 색인 확인 중…',async()=>{Finder.project=$('#finderProject').value;finderClear();finderDiagram();await finderIndex();});
+$('#finderProject').onchange=()=>task('문서 색인 확인 중…',async()=>{Finder.project=$('#finderProject').value;Finder.picked.clear();finderClear();finderDiagram();await finderIndex();});
 $('#finderReindex').onclick=()=>task('문서 색인 중…',finderIndex);
 function finderInput(){if(!$('#finderProject').value)throw Error('사업을 먼저 선택해주세요.');const query=$('#finderQuery').value.trim();if(!query)throw Error('찾을 문서의 이름이나 내용을 입력해주세요.');return query;}
 $('#finderSearch').onclick=()=>task('문서 찾는 중…',async()=>{const query=finderInput();finderRender(await api('/search',{id:$('#finderProject').value,query}));});

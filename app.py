@@ -20,6 +20,7 @@ import stat as statmod
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import zipfile
 import shutil
 import subprocess
 import sys
@@ -1629,6 +1630,34 @@ def download_path(pid, relative):
     if not path.is_file() or path.is_symlink():
         fail('파일이 없습니다. 이동됐을 수 있으니 색인을 새로 고쳐주세요.')
     return path
+
+
+DOWNLOAD_MANY_LIMIT = 500
+
+
+def download_zip(pid, relatives):
+    """2026-11-29 LIM: 찾은 파일 중 체크한 것을 한꺼번에 내려받기. 사업 폴더 안 파일만, 원본은 그대로 두고 사본을 ZIP으로 묶는다.
+    ZIP 안에는 사업 폴더 기준 경로를 그대로 둔다(같은 이름 파일이 겹치지 않고 어디 있던 파일인지 보이게)."""
+    if not isinstance(relatives, list) or not relatives:
+        fail('내려받을 파일을 체크해주세요.')
+    relatives = list(dict.fromkeys(str(r) for r in relatives))
+    if len(relatives) > DOWNLOAD_MANY_LIMIT:
+        fail('한 번에 ' + str(DOWNLOAD_MANY_LIMIT) + '개까지 내려받을 수 있습니다. 나눠서 내려받아 주세요.')
+    paths = [(relative, download_path(pid, relative)) for relative in relatives]
+    folder = DATA / 'downloads'
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob('*.zip'):
+        try:
+            if time.time() - old.stat().st_mtime > 3600:
+                old.unlink()
+        except OSError:
+            pass
+    stamp = datetime.datetime.now().strftime('%y%m%d_%H%M%S')
+    target = folder / ('공무착착_선택파일_' + stamp + '_' + secrets.token_hex(3) + '.zip')
+    with zipfile.ZipFile(target, 'w', zipfile.ZIP_STORED, allowZip64=True) as archive:
+        for relative, path in paths:
+            archive.write(path, PurePosixPath(relative).as_posix())
+    return target
 
 
 def open_location(pid, relative, reveal=True):
@@ -5864,7 +5893,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.10','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.11','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -6690,7 +6719,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.10-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.11-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':
@@ -6843,13 +6872,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def send_file(self, path):
+    def send_file(self, path, name=None):
         """찾은 문서 내려받기: 원본은 그대로 두고 내용만 보낸다(이름은 RFC 5987 방식으로)."""
         size = path.stat().st_size
         self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
         self.send_header('Content-Length', str(size))
-        self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(path.name))
+        self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(name or path.name))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.end_headers()
@@ -6892,6 +6921,14 @@ class Handler(BaseHTTPRequestHandler):
             value = json.loads(self.rfile.read(length))
             if self.path == '/download':
                 self.send_file(download_path(value.get('id', ''), value.get('relative', '')))
+                return
+            if self.path == '/download-zip':
+                archive = download_zip(value.get('id', ''), value.get('relatives'))
+                try:
+                    self.send_file(archive, archive.name.rsplit('_', 1)[0] + '.zip')
+                finally:
+                    try:archive.unlink()
+                    except OSError:pass
                 return
             if self.path in UNLOCKED:
                 result = dispatch(self.path, value)
