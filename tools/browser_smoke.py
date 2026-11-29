@@ -429,7 +429,8 @@ def main():
                     from urllib.parse import urlsplit,parse_qs
                     first=page.evaluate("window.__opened")[0]
                     sent=parse_qs(urlsplit(first).query).get('prefill',[''])[0]
-                    assert sent==brief or ('prefill' not in first and 'Ctrl+V' in page.locator('#supportMessage').inner_text()), (first,brief)
+                    if 'prefill' in first:assert sent==brief,(first,brief)
+                    else:expect(page.locator('#supportMessage')).to_contain_text('Ctrl+')  # 길면 빈 입력칸 + 붙여넣기 안내(복사 결과를 기다림)
                     result['chatbot_history_auto_attached']=brief
                     page.locator('#supportClose').click()
                     page.locator('#sideManage').click();page.locator('#recheckRun').wait_for(state='visible')
