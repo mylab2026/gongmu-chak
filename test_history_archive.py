@@ -10,6 +10,7 @@ from unittest.mock import patch
 import zipfile
 
 import app
+from undo_support import undone, restored
 
 
 class CumulativeHistory(unittest.TestCase):
@@ -74,7 +75,7 @@ class CumulativeHistory(unittest.TestCase):
         states=[e['journal']['entries'][0]['status'] for e in first['events'] if e.get('journal') and e['journal']['entries']]
         self.assertIn('moved',states);self.assertIn('restored',states)
         for path,body in old.items():self.assertEqual(path.read_bytes(),body)
-        self.assertTrue((self.root/'미분류/첫째.txt').exists())
+        self.assertTrue(restored(self.root,'미분류/첫째.txt').exists())
 
     def test_two_move_batches_are_one_run_and_include_remaining_holds(self):
         self.file('분류대기/확인필요.bin');p,r=self.plan('선택1.txt')

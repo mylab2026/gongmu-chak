@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import app
+from undo_support import undone, restored
 
 
 class MeetingFolderPolicy(unittest.TestCase):
@@ -47,7 +48,7 @@ class MeetingFolderPolicy(unittest.TestCase):
         self.assertEqual(actual,set(lettered+['★ 관악캠퍼스 건물현황 및 힌지 보수 필요 범위.xlsx','261008 논스톱 힌지 추가 공사 정리 건.xlsx']))
         self.assertTrue(all(e['status']=='moved' for e in journal['entries']))
         self.assertEqual(list(self.root.rglob('*.lnk')),[])
-        app.undo(journal['id']);self.assertEqual({p.name for p in (self.root/self.old).iterdir()},set(folders+['★ 관악캠퍼스 건물현황 및 힌지 보수 필요 범위.xlsx','261008 논스톱 힌지 추가 공사 정리 건.xlsx']))
+        app.undo(journal['id']);self.assertEqual({p.name for p in restored(self.root,self.old).iterdir()},set(folders+['★ 관악캠퍼스 건물현황 및 힌지 보수 필요 범위.xlsx','261008 논스톱 힌지 추가 공사 정리 건.xlsx']))
 
     def test_old_cache_and_ai_cannot_split_curated_meeting(self):
         self.write(self.old+'/260813 실정보고 1차/실정보고.pdf')
@@ -66,14 +67,14 @@ class MeetingFolderPolicy(unittest.TestCase):
         plan=self.plan();self.assertEqual(len(plan['rows']),1);self.assertEqual(plan['rows'][0]['kind'],'directory')
         journal=self.execute(plan);target=self.root/self.new/'A 260630 빈 협의자료'
         self.assertTrue(target.is_dir());self.assertFalse(source.exists())
-        app.undo(journal['id']);self.assertTrue(source.is_dir());self.assertFalse(target.exists())
+        app.undo(journal['id']);self.assertTrue(restored(self.root,self.old+'/260630 빈 협의자료').is_dir());self.assertFalse(target.exists())
 
     def test_shortcut_only_meeting_folder_is_not_dropped(self):
         original=self.write(self.old+'/260630 관련 문서/다른 자료.lnk',b'original user shortcut')
         plan=self.plan();self.assertEqual(len(plan['rows']),1)
         journal=self.execute(plan);target=self.root/self.new/'A 260630 관련 문서/다른 자료.lnk'
         self.assertEqual(target.read_bytes(),b'original user shortcut')
-        app.undo(journal['id']);self.assertEqual(original.read_bytes(),b'original user shortcut')
+        app.undo(journal['id']);self.assertEqual(restored(self.root,original.relative_to(self.root).as_posix()).read_bytes(),b'original user shortcut')
 
     def test_existing_date_and_hangul_title_are_kept_with_letter(self):
         self.write(self.old+'/2026-07-27 62동 힌지 교체 회의/내역.xlsx')
@@ -140,8 +141,8 @@ class MeetingFolderPolicy(unittest.TestCase):
         plan=self.plan();journal=self.execute(plan)
         new=self.new+'/A 260630 관련자료/사진 바로가기.lnk'
         index=app.read_json(self.root/'.gongmu-chak/folder-links.json');self.assertIn(new,index);self.assertNotIn(old,index)
-        app.undo(journal['id']);self.assertEqual(link.read_bytes(),before)
-        self.assertIn(old,app.read_json(self.root/'.gongmu-chak/folder-links.json'))
+        app.undo(journal['id']);back=restored(self.root,old);self.assertEqual(back.read_bytes(),before)
+        self.assertIn(back.relative_to(self.root).as_posix(),app.read_json(self.root/'.gongmu-chak/folder-links.json'))
 
     def old_move(self,name,data=b'old report',changed=False,override=False):
         origin=self.old+'/260813 실정보고 1차/'+name
@@ -163,7 +164,7 @@ class MeetingFolderPolicy(unittest.TestCase):
         journal=self.execute(plan);target=self.root/self.new/'A 260813 실정보고 1차/실정보고.pdf'
         self.assertEqual(target.read_bytes(),b'old report');self.assertFalse(path.exists())
         self.assertEqual(journal['contextSummary'][0]['children'][0]['status'],'이동 완료')
-        app.undo(journal['id']);self.assertTrue(path.exists())
+        app.undo(journal['id']);self.assertTrue(restored(self.root,path.relative_to(self.root).as_posix()).exists())
 
     def test_changed_historical_file_requires_explicit_content_confirmation(self):
         origin,current,path=self.old_move('실정보고.pdf',changed=True)

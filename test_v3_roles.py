@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import app
+from undo_support import undone, bucket_of, restored
 
 D='2 설계단계/21 설계 용역/2101 최초품의 및 최초 계약서/'
 C='3 시공단계/31 도급공사/3109 설계변경/'
@@ -68,7 +69,7 @@ class RolesBeforeLetters(unittest.TestCase):
         again=app.make_plan(self.project['id'],False)
         self.assertFalse(any(r['destination'] for r in again['rows'] if not r['relative'].startswith(T)))
         self.assertFalse(any(m['newName'].startswith(('A A','B A')) for m in again.get('folderRenames',[])))
-        app.undo(journal['id']);self.assertEqual(self.files(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.files(),before),before)
 
     def test_recheck_repairs_old_result_from_history_and_undo_restores(self):
         entries=[]  # A 0.10.0-style result: round folders were wrapped as lettered bundles.
@@ -95,7 +96,7 @@ class RolesBeforeLetters(unittest.TestCase):
         self.assertFalse(wrong[0].exists());self.assertTrue(user.is_dir())
         self.assertEqual(sorted(self.files().values()),sorted(before.values()))
         again=app.recheck(self.project['id']);self.assertFalse(any(r['destination'] and r['relative'].startswith(CHANGE) for r in again['rows']))
-        app.undo(journal['id']);self.assertEqual(self.files(),before);self.assertTrue(wrong[0].is_dir())
+        app.undo(journal['id']);self.assertEqual(undone(self.files(),before),before);self.assertTrue(restored(self.root,wrong[0].relative_to(self.root).as_posix()).is_dir())
 
 
     def test_round_never_crosses_into_another_service(self):

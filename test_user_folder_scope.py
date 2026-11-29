@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, bucket_of
 
 C = '4 시공단계/1 도급공사'
 D = '3 설계단계/1 설계 용역'
@@ -144,7 +145,7 @@ class UserFolderScope(unittest.TestCase):
         moved = {e.get('destination', '') for e in journal['entries']}
         self.assertTrue(any('3 3차 설계변경' in m for m in moved))
         app.undo(journal['id'])
-        self.assertEqual(self.files(), before)
+        self.assertEqual(undone(self.files(),before),before)
 
 
 if __name__ == '__main__':

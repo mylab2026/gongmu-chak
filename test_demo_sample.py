@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, restored
 import demo_sample
 
 
@@ -35,8 +36,8 @@ class DemoFolder(unittest.TestCase):
         self.assertTrue(chosen);self.assertTrue(any(not r['destination'] for r in plan['rows']))  # something is held for review
         journal=app.execute_all(plan['id'],chosen,True)
         self.assertEqual(sorted(self.files(root).values()),sorted(before.values()))
-        app.undo(journal['id']);self.assertEqual(self.files(root),before)
-        self.assertTrue((root/demo_sample.EMPTY[0]).is_dir())
+        app.undo(journal['id']);self.assertEqual(undone(self.files(root),before),before)
+        self.assertTrue(restored(root,demo_sample.EMPTY[0]).is_dir())
 
     def test_demo_shows_safety_ledgers_contractor_letters_and_a_mixed_folder(self):
         # 2026-11-28 시연 보강: 안전보건대장 3종, 시공사 공문, 섞인 폴더, 간판 사진

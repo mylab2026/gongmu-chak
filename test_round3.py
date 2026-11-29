@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, restored
 
 UNIT = '2. 시공단계/2. 공사/11. 실외기 구조 검토'
 FILES = [UNIT + '/A 검토서/구조계산.dwg', UNIT + '/B 상세/받침 상세.dwg', UNIT + '/검토 의견.pdf',
@@ -250,7 +251,7 @@ class Round3(unittest.TestCase):
         self.assertEqual(len(journal['leftoverMoves']), len(junk) + 1)
         app.undo(journal['id'])
         after = {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob('*') if p.is_file() and '.gongmu-chak' not in p.parts}
-        self.assertEqual({k: v for k, v in before.items() if '.gongmu-chak' not in k}, after)
+        self.assertEqual({k: v for k, v in before.items() if '.gongmu-chak' not in k}, undone(after, before))
         self.assertFalse((self.root / app.INBOX / app.LEFTOVER_FOLDER).exists())
 
     def test_ai_new_folder_suggestion_is_validated(self):

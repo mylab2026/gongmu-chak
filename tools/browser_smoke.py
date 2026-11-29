@@ -394,10 +394,14 @@ def main():
                     assert not list(move_root.rglob('*.lnk'))
                     result['confirmed_photo_after_move']=page.evaluate(confirmed,move_project['id'])
                     assert result['confirmed_photo_after_move']=={'marks':[[moved_mark,'during']],'missing':[]}
-                    page.locator('#undoMoveDone').click();page.locator('#confirmYes').click();expect(page.locator('#moveResult')).to_contain_text('복원')
-                    assert snapshot()==before
+                    page.locator('#undoMoveDone').click();page.locator('#confirmYes').click();expect(page.locator('#moveResult')).to_contain_text('되돌린 자료')
+                    # 2026-11-29 LIM: 되돌린 파일은 '0 정리할 문서 모음/되돌린 자료_날짜_시각'에 정리 전 경로 그대로, 표준 트리는 남는다.
+                    from undo_support import undone
+                    assert undone(snapshot(),before)==before
+                    assert (move_root/'1 공통/4 타기관 협의자료(공문, 공지, 민원 등)/1 공문 및 협의기록').is_dir()
                     result['confirmed_photo_after_undo']=page.evaluate(confirmed,move_project['id'])
-                    assert result['confirmed_photo_after_undo']=={'marks':[[marked,'during']],'missing':[]}
+                    marks=result['confirmed_photo_after_undo']['marks']
+                    assert [[undone([m[0]])[0],m[1]] for m in marks]==[[marked,'during']] and marks[0][0].startswith('0 정리할 문서 모음/되돌린 자료_'), result['confirmed_photo_after_undo']
                     page.screenshot(path=str(output/'08-undo-complete.png'),full_page=True)
                     page.locator('#homeButton').click();page.locator('#historyProject').select_option(move_project['id'])
                     with page.expect_download() as downloaded:page.locator('#downloadHistory').click()
