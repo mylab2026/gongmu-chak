@@ -5695,6 +5695,7 @@ def history_archive(pid):
     return result
 
 
+SUPPORT_FILE_LINES=1500
 SUPPORT_STOP=re.compile(r'(?:은|는|이|가|을|를|에|에서|으로|로|도|만|과|와|의|요|이요|인데|는데|해줘|줘|어디|있어|없어|갔어|갔는지|됐어|됐는지)$')
 
 
@@ -5727,20 +5728,40 @@ def support_history(pid, question=''):
                   +' ('+when(journal)+' 정리'+(' · 되돌려 지금은 '+str(PurePosixPath(e['restoredTo']).parent) if e.get('status')=='restored' and e.get('restoredTo') else '')+')')
             related.append((score,len(related),line))
     related=[line for _,_,line in sorted(related,key=lambda x:(-x[0][0],-x[0][1],x[1]))[:12]]
-    # 이 사업의 문서 정리 이력 전체(오래된 회차부터): 회차마다 시각·이동·보류·되돌림과 어느 표준 폴더에 몇 개 넣었는지.
-    timeline=[]
+    # 이 사업의 문서 정리 이력 전체(오래된 회차부터). 2026-11-29 LIM: 폴더별 개수만으로는 챗봇이 문서 위치를 알 수 없다.
+    # 회차마다 옮긴 폴더별로 '파일 이름 ← 원래 폴더'를 모두 적는다(보류는 정리할 문서 모음으로). 너무 많으면 뒤를 줄인다.
+    timeline=[];budget=SUPPORT_FILE_LINES
+    states=history_runs(pid);undoable={r['id'] for r in states if r['canUndo']};waiting={r['id'] for r in states if r['waitNewer']}
     for number,journal in enumerate(reversed(run_journals(pid)),1):
         entries=[e for e in journal.get('entries',[]) if e.get('kind')!='directory' and e.get('status') in ('moved','restored','undo-blocked')]
-        held=len([e for e in journal.get('inboxMoves',[]) if e.get('kind')!='directory'])
-        head=str(number)+') '+when(journal)+' 정리 · 이동 '+str(len(entries))+'개'+(' · 보류 '+str(held)+'개(정리할 문서 모음)' if held else '')
+        holds=[e for e in journal.get('inboxMoves',[]) if e.get('kind')!='directory']
+        head=str(number)+') '+when(journal)+' 정리 · 이동 '+str(len(entries))+'개'+(' · 보류 '+str(len(holds))+'개(정리할 문서 모음)' if holds else '')
+        undo_folder=journal.get('undoFolder')
         if journal.get('undoAtKst'):
-            head+=' · '+str(journal['undoAtKst'])[:16].replace('T',' ')+' 되돌림 → '+str(journal.get('undoFolder') or '되돌린 자료')
+            head+=' · '+str(journal['undoAtKst'])[:16].replace('T',' ')+' 되돌림: 이 회차 파일은 지금 '+str(undo_folder or '되돌린 자료')+' 안 원래 경로에 있음'
+        elif journal['id'] in undoable:
+            head+=' · 지금 되돌릴 수 있음(가장 최근 회차)'
+        elif journal['id'] in waiting:
+            head+=' · 되돌리려면 뒤 회차부터 먼저 되돌려야 함'
         timeline.append(head)
-        folders=collections.Counter('/'.join(PurePosixPath(e['destination']).parent.parts[:3]) for e in entries if e.get('destination'))
-        for folder,count in folders.most_common(8):
-            timeline.append('   - '+folder+': '+str(count)+'개')
-        if len(folders)>8:
-            timeline.append('   - 그 밖 '+str(len(folders)-8)+'개 폴더')
+        groups=collections.OrderedDict()
+        for e in sorted(entries,key=lambda e:e.get('destination') or ''):
+            groups.setdefault(str(PurePosixPath(e['destination']).parent),[]).append(e)
+        if holds:
+            groups['보류 → 정리할 문서 모음']=holds
+        for folder,items in groups.items():
+            if budget<=0:
+                break
+            timeline.append('   ['+folder+']')
+            for e in items:
+                if budget<=0:
+                    break
+                source=PurePosixPath(e.get('source') or '')
+                timeline.append('   - '+PurePosixPath(e.get('destination') or source).name+' ← '+(str(source.parent) if str(source.parent) not in ('.','') else '(사업 폴더 맨 위)'))
+                budget-=1
+        if budget<=0:
+            timeline.append('   ※ 기록이 많아 이후 파일은 생략했습니다. 필요하면 파일 이름으로 다시 물어보세요.')
+            break
     return {'runs':runs,'related':related,'timeline':timeline,'project':project['name']}
 
 
@@ -5753,7 +5774,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.9','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.10','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -6579,7 +6600,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.9-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.10-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':
