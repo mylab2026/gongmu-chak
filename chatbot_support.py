@@ -3,7 +3,7 @@ import datetime
 import platform
 import re
 
-BUILD = '0.11.9-test / chatbot-support.1'
+BUILD = '0.11.10-test / chatbot-support.1'
 # SNU AI Chat 공무착착 챗봇. ?prefill= 은 입력칸만 채우고 보내지 않는다(?q= 는 바로 보내므로 쓰지 않는다).
 CHATBOT_URL = 'https://aichat.snu.ac.kr/dashboard/chat/33601'
 BRIEF_ERROR_LIMIT = 300
@@ -94,11 +94,19 @@ def chat_text(payload, *, project=None, history=None, roots=(), secrets=()):
     error = ' '.join(str(payload.get('error') or '').split())
     if error:
         lines.append('[화면 오류] ' + (error[:BRIEF_ERROR_LIMIT] + '…' if len(error) > BRIEF_ERROR_LIMIT else error))
+    category = str(payload.get('category') or '')
+    if category == '되돌리기' or re.search(r'되돌|원래대로|취소|복구|복원', question):
+        # 2026-11-29 LIM: '되돌리고 싶다'고 물었는데 챗봇이 방법을 몰랐다. 챗봇 지식자료가 옛 버전이어도 답할 수 있게 방법을 함께 붙인다.
+        lines += ['', '[공무착착 되돌리기 방법]',
+                  '- 시작 화면 → 정리 이력·되돌리기 → 사업 선택 → 회차 목록에서 [이 회차 되돌리기]. 가장 최근 회차부터 차례로만 됩니다.',
+                  '- 방금 옮긴 직후라면 완료 창의 [방금 이동 되돌리기]도 됩니다.',
+                  '- 되돌린 파일은 원래 자리가 아니라 0 정리할 문서 모음/되돌린 자료_날짜_시각 폴더에 정리 전 경로 그대로 모이고, 표준 폴더 트리는 그대로 남습니다. 다시 정리하려면 계속 문서 정리를 누릅니다.',
+                  '- 옮긴 뒤 수정한 파일은 덮어쓰지 않고 복원 보류로 둡니다. 챗봇은 파일을 직접 되돌리지 못합니다.']
     if project:
         timeline = (history or {}).get('timeline') or []
-        lines += ['', '[이 사업의 문서 정리 이력]'] + (timeline or ['아직 공무착착으로 파일을 옮긴 기록이 없습니다.'])
         related = (history or {}).get('related') or []
         if related:
             lines += ['', '[질문과 관련된 파일 기록]'] + related
-        lines += ['', '※ 경로는 사업 폴더 기준입니다. 공무착착 정리 기록이며 문서 본문은 포함하지 않았습니다.']
+        lines += ['', '[이 사업의 문서 정리 이력] 회차마다 [옮긴 폴더] 아래에 \'파일 이름 ← 원래 폴더\''] + (timeline or ['아직 공무착착으로 파일을 옮긴 기록이 없습니다.'])
+        lines += ['', '※ 경로는 사업 폴더 기준입니다. 같은 파일이 여러 회차에 나오면 마지막 기록이 지금 위치입니다. 되돌린 회차의 파일은 되돌린 자료 폴더 안 원래 경로에 있습니다. 문서 본문은 포함하지 않았습니다.']
     return redact('\n'.join(lines).strip(), roots=roots, secrets=secrets)

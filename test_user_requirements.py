@@ -885,9 +885,33 @@ class ChatbotQuestionCarriesHistory(unittest.TestCase):
         self.assertIn('[현재 파일 위치]',report['text'])  # 포함을 켜면 상담자료 전체에는 들어간다
         chat=report['chatText']  # 챗봇 입력칸 내용: 질문 + 이 사업의 정리 이력 전체 + 관련 파일. 파일 목록·폴더 구조 전체는 없음.
         self.assertTrue(chat.startswith('회의록.hwpx 어디로 갔어?'))
-        self.assertIn('[이 사업의 문서 정리 이력]\n1) ',chat);self.assertIn('되돌림 → 0 정리할 문서 모음/되돌린 자료_',chat)
-        self.assertIn('   - 4 시공단계/6 회의 및 협의기록: 2개',chat);self.assertIn('[질문과 관련된 파일 기록]\n- 회의록.hwpx',chat)
+        # 2026-11-29 LIM: 폴더별 개수만으로는 위치를 알 수 없다 → 회차마다 [옮긴 폴더] 아래 '파일 이름 ← 원래 폴더'를 모두.
+        self.assertIn('[이 사업의 문서 정리 이력]',chat);self.assertIn('\n1) ',chat);self.assertIn('되돌림: 이 회차 파일은 지금 0 정리할 문서 모음/되돌린 자료_',chat)
+        self.assertIn('   [4 시공단계/6 회의 및 협의기록]\n   - 회의록 초안.hwpx ← 자료\n   - 회의록.hwpx ← 자료',chat)
+        self.assertIn('   [4 시공단계/11 사진]\n   - 현장 사진.jpg ← 자료',chat)
+        self.assertLess(chat.index('[질문과 관련된 파일 기록]\n- 회의록.hwpx'),chat.index('[이 사업의 문서 정리 이력]'))
         self.assertNotIn('[현재 파일 위치]',chat);self.assertNotIn('[현재 폴더 구조]',chat);self.assertNotIn(str(self.root),chat)
+
+    def test_long_history_is_cut_with_a_note(self):
+        plan=app.make_plan(self.project['id'],False)
+        app.execute_all(plan['id'],[{'id':r['id'],'destination':'4 시공단계/11 사진'} for r in plan['rows']])
+        with patch.object(app,'SUPPORT_FILE_LINES',2):
+            chat=app.dispatch('/support-report',{'id':self.project['id'],'category':'기타','question':'정리 결과 알려줘','error':'','screen':'','blocked':'','includeState':False})['chatText']
+        self.assertEqual(chat.count('   - '),2);self.assertIn('이후 파일은 생략했습니다',chat)
+
+    def test_undo_question_gets_how_to_and_which_run_can_be_undone(self):
+        # 2026-11-29 LIM: '되돌리고 싶다'고 물었더니 챗봇이 이해하지 못했다 → 방법과 회차별 되돌릴 수 있는지를 함께 붙인다.
+        for name in ('회의록.hwpx','현장 사진.jpg'):
+            plan=app.make_plan(self.project['id'],False)
+            row=next(r for r in plan['rows'] if r['name']==name)
+            app.execute_all(plan['id'],[{'id':row['id'],'destination':'4 시공단계/11 사진'}])
+        chat=app.dispatch('/support-report',{'id':self.project['id'],'category':'되돌리기','question':'정리한 거 되돌리고 싶어','error':'','screen':'','blocked':'','includeState':False})['chatText']
+        self.assertIn('[공무착착 되돌리기 방법]\n- 시작 화면 → 정리 이력·되돌리기',chat)
+        self.assertIn('되돌린 자료_날짜_시각',chat)
+        first=chat[chat.index('\n1) '):chat.index('\n2) ')];second=chat[chat.index('\n2) '):]
+        self.assertIn('되돌리려면 뒤 회차부터 먼저 되돌려야 함',first);self.assertIn('지금 되돌릴 수 있음(가장 최근 회차)',second)
+        plain=app.dispatch('/support-report',{'id':self.project['id'],'category':'찾기·모아보기','question':'회의록 어디 있어?','error':'','screen':'','blocked':'','includeState':False})['chatText']
+        self.assertNotIn('[공무착착 되돌리기 방법]',plain)
 
     def test_no_project_means_no_history(self):
         report=app.dispatch('/support-report',{'id':'','category':'설치·실행','question':'설치가 안 돼요','error':'','screen':'','blocked':'','includeState':False})
