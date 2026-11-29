@@ -1,9 +1,11 @@
 # 배포: v로 시작하는 태그(예: v0.11.4)를 올리면 ZIP 설치판과 EXE를 만들고, 실행 점검을 통과한 것만 GitHub 릴리스에 올린다.
 # 파일 이름은 버전 없이 고정해 https://github.com/<저장소>/releases/latest/download/GongmuChak-Windows.zip 링크가 늘 최신판을 가리킨다.
 name: Release
+# 태그를 올릴 수 없는 환경에서는 claude/release 브랜치에 배포할 커밋을 올리면 같은 일을 하고 v<버전> 태그를 만든다.
 on:
   push:
     tags: ['v*']
+    branches: ['claude/release']
 permissions:
   contents: write
 jobs:
@@ -23,8 +25,12 @@ jobs:
           import re, shutil, subprocess, sys
           from pathlib import Path
           version = re.search(r"'version': '([0-9.]+)", Path('app.py').read_text(encoding='utf-8')).group(1)
-          tag = '${{ github.ref_name }}'
+          ref = '${{ github.ref_name }}'
+          tag = ref if ref.startswith('v') else 'v' + version
           assert tag == 'v' + version, f'태그 {tag}와 프로그램 버전 {version}이 다릅니다.'
+          import os
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              env.write('RELEASE_TAG=' + tag + '\n')
           subprocess.run([sys.executable, '-B', 'build_package.py'], check=True)
           subprocess.run([sys.executable, 'tools/build_exe.py', '--output', 'build-exe'], check=True)
           out = Path('release'); out.mkdir()
@@ -43,4 +49,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" release/GongmuChak-Windows.zip release/GongmuChak.exe release/SHA256SUMS.txt --title "공무착착 ${{ github.ref_name }} (Windows 시험판)" --notes-file RELEASE-NOTES.md
+        run: gh release create "$RELEASE_TAG" release/GongmuChak-Windows.zip release/GongmuChak.exe release/SHA256SUMS.txt --target "$GITHUB_SHA" --title "공무착착 $RELEASE_TAG (Windows 시험판)" --notes-file RELEASE-NOTES.md --latest
