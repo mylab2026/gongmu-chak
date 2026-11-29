@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import app
+from undo_support import undone, bucket_of, restored
 from PIL import Image
 
 
@@ -183,7 +184,7 @@ class UserRequirements(unittest.TestCase):
             journal=app.execute_all(plan['id'],[{'id':r['id'],'destination':r['destination']} for r in plan['rows'] if r['destination']])
             self.assertEqual((fixture.root/CHANGE/'1 1차 설계변경/사진/IMG_0001.jpg').read_bytes(),b'r1 photo')
             self.assertEqual(sorted(fixture.files().values()),sorted(before.values()))
-            app.undo(journal['id']);self.assertEqual(fixture.files(),before)
+            app.undo(journal['id']);self.assertEqual(undone(fixture.files(),before),before)
         finally:fixture.tearDown()
 
     def test_19_confirmed_marks_follow_the_apps_own_move_and_undo(self):
@@ -203,8 +204,9 @@ class UserRequirements(unittest.TestCase):
             self.assertEqual((officials[bundle+'회신 메일.pdf']['status'],officials[bundle+'회신 메일.pdf']['confirmed']),('yes',True))
             self.assertEqual((moved['missing'],moved['stale']),([],[]))
             app.undo(journal['id']);back=app.collect(pid)
-            self.assertEqual({p['relative']:p['phase'] for p in back['photos'] if p['confirmed']},{photo:'during'})
-            self.assertEqual({o['relative'] for o in back['officials'] if o['confirmed']},{letter})
+            # 확인 표시는 되돌린 자료 폴더의 같은 파일을 따라간다.
+            self.assertEqual({undone([p['relative']])[0]:p['phase'] for p in back['photos'] if p['confirmed']},{photo:'during'})
+            self.assertEqual({undone([o['relative']])[0] for o in back['officials'] if o['confirmed']},{letter})
             self.assertEqual((back['missing'],back['stale']),([],[]))
         finally:fixture.tearDown()
 
@@ -221,7 +223,7 @@ class UserRequirements(unittest.TestCase):
             original={k[len(M):]:v for k,v in before.items() if k.startswith(M)}
             self.assertEqual(moved,original)
             self.assertTrue((bundle/'빈 폴더').is_dir())
-            app.undo(journal['id']);self.assertEqual(fixture.files(),before)
+            app.undo(journal['id']);self.assertEqual(undone(fixture.files(),before),before)
         finally:fixture.tearDown()
 
 
@@ -275,9 +277,9 @@ class HeldFilesGoToInbox(unittest.TestCase):
         self.assertEqual(sorted(b for b in self.files().values()),sorted(before.values()))  # 바이트 그대로, 잃은 파일 없음
         self.assertTrue(all(r['done'] for r in plan['rows'] if r['relative']!='1 공통/1 사업계획서/표준폴더 보류.pdf'))
         app.undo(journal['id'])
-        self.assertEqual(self.files(),before)
-        self.assertIn('옛자료/빈 폴더',self.dirs())
-        self.assertFalse(self.inbox.exists() and any(self.inbox.iterdir()))
+        self.assertEqual(undone(self.files(),before),before)
+        self.assertIn('옛자료/빈 폴더',undone(self.dirs()))
+        self.assertEqual([p.name for p in self.inbox.iterdir()],[bucket_of(self.root).name])  # 정리할 문서 모음에는 되돌린 자료 폴더만
 
     def test_name_clash_in_inbox_gets_number_and_undo_restores_name(self):
         self.write(app.INBOX+'/현장 사진.jpg',b'OLD');self.write('현장 사진.jpg',b'NEW');self.write('옛/보고.pdf',b'R')
@@ -285,7 +287,7 @@ class HeldFilesGoToInbox(unittest.TestCase):
         plan,journal=self.run_all({'옛/보고.pdf':'1 공통/1 사업계획서'})
         self.assertEqual((self.inbox/'현장 사진.jpg').read_bytes(),b'OLD')  # 덮어쓰지 않는다
         self.assertEqual((self.inbox/'현장 사진 (2).jpg').read_bytes(),b'NEW')
-        app.undo(journal['id']);self.assertEqual(self.files(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.files(),before),before)
 
     def test_one_failed_move_does_not_keep_other_empty_old_folders(self):
         self.write('가/문서.pdf',b'1');self.write('나/잠긴 문서.pdf',b'2');(self.root/'다 빈 폴더').mkdir()
@@ -309,7 +311,7 @@ class HeldFilesGoToInbox(unittest.TestCase):
         plan,second=self.run_all({app.INBOX+'/새 공문.pdf':'3 시공단계/1 공문'},ongoing=True)
         self.assertFalse((self.root/'계약').exists());self.assertFalse((self.root/'기성').exists())
         self.assertTrue((self.root/'사용자 폴더'/'메모.txt').is_file())
-        app.undo(second['id']);self.assertTrue((self.root/'계약').is_dir() and (self.root/'기성'/'빈 하위').is_dir())
+        app.undo(second['id']);self.assertTrue(restored(self.root,'계약').is_dir() and restored(self.root,'기성/빈 하위').is_dir())
 
     def test_continue_organizing_leaves_held_files_in_inbox(self):
         self.write(app.INBOX+'/낱개 메모.txt',b'M');self.write(app.INBOX+'/받은 폴더/회의록.hwp',b'H');self.write(app.INBOX+'/공문.pdf',b'P')
@@ -428,7 +430,7 @@ class BundleFirstClassification(unittest.TestCase):
         for rel in files:self.assertTrue((self.root/app.INBOX/rel).is_file(),rel)  # 원래 폴더 구조째 정리할 문서 모음으로
         self.assertFalse((self.root/'6. 석면관련').exists())
         app.undo(journal['id'])
-        self.assertEqual({p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file() and '.gongmu-chak' not in p.parts},before)
+        self.assertEqual(undone({p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file() and '.gongmu-chak' not in p.parts},before),before)
 
     def test_custom_work_folder_with_photo_subfolder_is_held_whole(self):
         unit='2. 시공단계/2. 공사/11. 실외기 구조 검토'
@@ -685,7 +687,7 @@ class CoverAndPhotoFolderStayTogether(unittest.TestCase):
         self.assertEqual(photo,cover.rsplit('/',1)[0]+'/사진/20260226_102850.jpg')
         self.assertFalse(any('/A 사진/' in k for k in after),after)
         app.undo(journal['id'])
-        self.assertEqual(self.files(),before)
+        self.assertEqual(undone(self.files(),before),before)
 
     def test_dated_meeting_folder_keeps_photo_subfolder_and_plain_photos_go_to_photo(self):
         # 갑지(회의록)가 있는 날짜 협의 폴더의 '사진' 하위 폴더는 그 묶음 안에, 사진만 있는 폴더는 대분류 사진으로.
@@ -703,7 +705,7 @@ class CoverAndPhotoFolderStayTogether(unittest.TestCase):
         moved=self.files()
         self.assertEqual(moved[got['260303 현장 협의/사진/1.jpg'].replace(meeting,meeting,1)+'/1.jpg'],b'MEETING-PHOTO')
         app.undo(journal['id'])
-        self.assertEqual(self.files(),before)
+        self.assertEqual(undone(self.files(),before),before)
 
 
 class UndoByRunInHistory(unittest.TestCase):
@@ -739,12 +741,90 @@ class UndoByRunInHistory(unittest.TestCase):
             app.dispatch('/undo',{'id':first['id'],'fromHistory':True})
         self.assertEqual(self.files()['1 공통/1 사업계획서/계획.hwpx'],b'PLAN')
         app.dispatch('/undo',{'id':second['id'],'fromHistory':True})
-        self.assertEqual(self.files(),{**before1,app.INBOX+'/예산.xlsx':b'BUDGET'})
+        expected1={**before1,app.INBOX+'/예산.xlsx':b'BUDGET'}
+        self.assertEqual(undone(self.files(),expected1),expected1)
         runs=app.dispatch('/history-runs',{'id':self.project['id']})
         self.assertEqual([(r['restored'],r['canUndo']) for r in runs],[(1,False),(0,True)])
         app.dispatch('/undo',{'id':first['id'],'fromHistory':True})
-        self.assertEqual(self.files(),{app.INBOX+'/계획.hwpx':b'PLAN',app.INBOX+'/예산.xlsx':b'BUDGET'})
+        expected0={app.INBOX+'/계획.hwpx':b'PLAN',app.INBOX+'/예산.xlsx':b'BUDGET'}
+        self.assertEqual(undone(self.files(),expected0),expected0)
+        self.assertTrue((self.root/'1 공통/1 사업계획서').is_dir() and (self.root/'1 공통/2 예산').is_dir())  # 표준 트리는 남는다
         self.assertTrue(all(not r['canUndo'] and not r['waitNewer'] for r in app.dispatch('/history-runs',{'id':self.project['id']})))
+
+
+class UndoIntoRestoredFolder(unittest.TestCase):
+    """2026-11-29 LIM: 되돌리면 표준 폴더 트리는 빈 폴더라도 그대로 두고, 되돌린 파일·폴더는 정리 전 모습 그대로
+    '0 정리할 문서 모음/되돌린 자료_YYMMDD_HHMM'에 모은다. 그 뒤 '계속 문서 정리'를 누르면 다시 표준 트리로 정리된다."""
+    FILES={'1. 기획/회의/250910 사용자 협의/회의록.hwpx':b'P1','2. 시공단계/2. 공사/현장사진/a.jpg':b'P2',
+           '2. 시공단계/2. 공사/PUNCH LIST/조치결과.xlsx':b'P3','2. 시공단계/2. 공사/PUNCH LIST/사진/b.jpg':b'P4',
+           '2. 시공단계/2. 공사/260303 현장 협의/회의록.hwpx':b'P5','2. 시공단계/2. 공사/260303 현장 협의/사진/c.jpg':b'P6','자료/메모.txt':b'P7'}
+
+    def setUp(self):
+        import copy
+        self.temp=tempfile.TemporaryDirectory();self.base=Path(self.temp.name)
+        self.root=self.base/'사업';self.root.mkdir();data=self.base/'data';data.mkdir()
+        self.patcher=patch.object(app,'DATA',data);self.patcher.start()
+        self.gateway=patch.object(app,'gateway',side_effect=AssertionError('no AI in tests'));self.gateway.start()
+        app.SELECTIONS.clear();app.PLANS.clear();app.SELECTIONS['undo']=str(self.root)
+        self.tree=[{'label':app.INBOX}]+copy.deepcopy(app.TEMPLATES['planning'])
+        self.project=app.save_project({'selection':'undo','name':'되돌리기 시연','tree':self.tree},False)
+        for rel,data in self.FILES.items():
+            q=self.root/rel;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(data)
+        (self.root/'2. 시공단계/2. 공사/빈 폴더').mkdir()
+
+    def tearDown(self):self.gateway.stop();self.patcher.stop();self.temp.cleanup()
+
+    def files(self):
+        return {p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file() and '.gongmu-chak' not in p.parts}
+
+    def targets(self,plan):
+        out={}
+        for r in plan['rows']:
+            if r.get('kind')=='directory':continue
+            key=undone([r['relative']])[0]
+            out[key.split('/',1)[1] if key.startswith(app.INBOX+'/') else key]=app.effective_folder(r,r['destination']) if r['destination'] else ''
+        return out
+
+    def organize(self,ongoing):
+        plan=app.make_plan(self.project['id'],ongoing)
+        return plan,app.execute_all(plan['id'],[{'id':r['id'],'destination':r['destination']} for r in plan['rows'] if r['destination']])
+
+    def test_tree_stays_restored_files_go_to_inbox_folder_and_continue_reorganizes_the_same(self):
+        standard=[p for p in app.tree_paths(self.tree)]
+        plan,journal=self.organize(False);first=self.targets(plan)
+        self.assertTrue(journal['createdFolders'])
+        app.undo(journal['id'])
+        # 표준 트리는 빈 폴더라도 모두 남는다.
+        self.assertTrue(all((self.root/p).is_dir() for p in standard))
+        # 되돌린 파일은 정리할 문서 모음 안 '되돌린 자료_날짜_시각'에 정리 전 경로·바이트 그대로(빈 폴더 포함).
+        bucket=bucket_of(self.root);self.assertRegex(bucket.name,r'^되돌린 자료_\d{6}_\d{4}$')
+        self.assertEqual({k:v for k,v in self.files().items()},{bucket.relative_to(self.root).as_posix()+'/'+k:v for k,v in self.FILES.items()})
+        self.assertTrue((bucket/'2. 시공단계/2. 공사/빈 폴더').is_dir())
+        self.assertFalse(any((self.root/top).exists() for top in ('1. 기획','2. 시공단계','자료')))
+        # 계속 문서 정리: 처음 정리와 같은 표준 위치로 다시 정리된다(되돌린 회차에서 배운 이름 규칙은 지워짐).
+        plan2,second=self.organize(True)
+        self.assertEqual(self.targets(plan2),first)
+        self.assertEqual(sorted(self.files().values()),sorted(self.FILES.values()))
+        held={k for k,v in first.items() if not v}
+        left={undone([k])[0] for k in self.files() if k.startswith(bucket.relative_to(self.root).as_posix()+'/')}
+        self.assertEqual(left,held)  # 보류된 것만 되돌린 자료 폴더에 남아 다음 정리를 기다린다
+        # 다시 되돌려도 표준 트리는 남고, 새 되돌린 자료 폴더가 생긴다.
+        app.undo(second['id'])
+        self.assertTrue(all((self.root/p).is_dir() for p in standard))
+        self.assertEqual(sorted(undone(self.files()).values()),sorted(self.FILES.values()))
+
+    def test_run_of_a_deleted_project_in_the_same_folder_can_be_undone_from_the_new_project(self):
+        plan,journal=self.organize(False)
+        app.delete_project(self.project['id'])
+        app.SELECTIONS['undo']=str(self.root)
+        again=app.save_project({'selection':'undo','name':'다시 등록','tree':self.tree},False)
+        runs=app.dispatch('/history-runs',{'id':again['id']})
+        self.assertEqual([(r['id'],r['canUndo'],r['deletedProject']) for r in runs],[(journal['id'],True,True)])
+        app.dispatch('/undo',{'id':journal['id'],'fromHistory':True,'project':again['id']})
+        self.assertEqual(sorted(undone(self.files()).values()),sorted(self.FILES.values()))
+        self.assertTrue(all(k.startswith(app.INBOX+'/되돌린 자료') for k in self.files()))
+        self.assertTrue((self.root/'4 시공단계/1 도급공사/11 사진').is_dir())
+        self.assertIn('되돌린 자료',app.dispatch('/history-runs',{'id':again['id']})[0]['undoFolder'])
 
 
 if __name__=='__main__':unittest.main()

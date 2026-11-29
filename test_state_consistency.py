@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, bucket_of, restored
 
 
 class StateConsistency(unittest.TestCase):
@@ -70,7 +71,7 @@ class StateConsistency(unittest.TestCase):
             self.assertEqual({r['relative'] for r in app.browse_folder(self.pid, '1 자료')['results']}, expected)
             app.undo(journals[0]['id'])
             expected.remove(journals[0]['entries'][0]['destination'])
-            expected.add(sources[0])
+            expected.add(restored(self.root, sources[0]).relative_to(self.root).as_posix())
             self.assertEqual({r['relative'] for r in app.search_files(self.pid, '공정표')['results']}, expected)
         self.assertEqual(self.index()['read'], 0)
 
@@ -208,4 +209,4 @@ class StateConsistency(unittest.TestCase):
         before = self.snapshot()
         with self.assertRaises(ValueError):
             app.undo('unknown')
-        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(undone(self.snapshot(),before),before)

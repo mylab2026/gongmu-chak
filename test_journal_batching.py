@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, bucket_of
 
 
 class JournalBatching(unittest.TestCase):
@@ -67,7 +68,7 @@ class JournalBatching(unittest.TestCase):
         on_disk = app.read_json(app.DATA / 'history' / (journal_id + '.json'))
         self.assertEqual(len(on_disk['entries']), self.COUNT)
         app.undo(journal_id)
-        self.assertEqual(self.files(), before)
+        self.assertEqual(undone(self.files(),before),before)
 
     def test_atomic_json_retries_a_briefly_locked_file(self):
         real = os.replace

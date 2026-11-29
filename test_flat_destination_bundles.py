@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, bucket_of, restored
 
 TARGET='1 회의 및 협의기록'
 
@@ -59,14 +60,14 @@ class FlatDestinationBundles(unittest.TestCase):
         self.assertEqual(app.get_project(self.project['id'])['tree'][1].get('children',[]),[])
         self.assertFalse(list(self.root.rglob('*.lnk')))
         self.assertFalse(app.make_plan(self.project['id'],False)['rows'])
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
-        for folder in mapping:self.assertTrue((self.root/folder/'빈 폴더').is_dir())
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
+        for folder in mapping:self.assertTrue(restored(self.root,folder+'/빈 폴더').is_dir())
 
     def test_undated_single_file_folder_is_a_bundle(self):
         self.add('흩어진 원본/설계사 회신 묶음/회의록 하나.txt',b'one')
         before=self.snapshot();plan,journal=self.move()
         self.assertEqual(self.snapshot(),{TARGET+'/A 설계사 회신 묶음/회의록 하나.txt':b'one'})
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
     def test_undated_bundle_keeps_nested_attachments(self):
         source='여러 원본/설계사 회신 묶음'
@@ -74,13 +75,13 @@ class FlatDestinationBundles(unittest.TestCase):
             self.add(source+'/'+name,name.encode())
         before=self.snapshot();plan,journal=self.move()
         self.assertEqual(self.snapshot(),{TARGET+'/A 설계사 회신 묶음/'+k[len(source)+1:]:v for k,v in before.items()})
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
     def test_bundle_with_only_nested_attachment_keeps_its_title(self):
         self.add('여러 원본/설계사 회신 묶음/첨부/회의록 도면.txt',b'nested only')
         before=self.snapshot();plan,journal=self.move()
         self.assertEqual(self.snapshot(),{TARGET+'/A 설계사 회신 묶음/첨부/회의록 도면.txt':b'nested only'})
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
     def test_old_category_does_not_become_an_alphabet_bundle(self):
         self.add('3107 회의 및 협의기록/회의록 낱개.txt',b'one')
@@ -88,14 +89,14 @@ class FlatDestinationBundles(unittest.TestCase):
         before=self.snapshot();plan,journal=self.move()
         self.assertFalse(plan['folderRenames'])
         self.assertEqual(self.snapshot(),{TARGET+'/회의록 낱개.txt':b'one',TARGET+'/회의록 루트.txt':b'two'})
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
     def test_legacy_order_is_removed_but_date_and_inner_numbering_remain(self):
         source='112 협의자료/1121 260327 현장 협의'
         self.add(source+'/회의록.txt',b'one');self.add(source+'/3. 첨부/회의록 도면.txt',b'two')
         before=self.snapshot();plan,journal=self.move()
         self.assertEqual(self.snapshot(),{TARGET+'/A 260327 현장 협의/회의록.txt':b'one',TARGET+'/A 260327 현장 협의/3. 첨부/회의록 도면.txt':b'two'})
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
     def test_existing_alphabet_is_not_reused(self):
         self.add(TARGET+'/A 기존 자료/회의록 기존.txt',b'existing')
@@ -105,7 +106,7 @@ class FlatDestinationBundles(unittest.TestCase):
         journal=app.execute_all(plan['id'],[{'id':r['id'],'destination':r['destination']} for r in plan['rows'] if r['destination']])
         self.assertEqual((self.root/TARGET/'A 기존 자료/회의록 기존.txt').read_bytes(),b'existing')
         self.assertEqual((self.root/TARGET/'B 260401 신규 회신/회의록 신규.txt').read_bytes(),b'new')
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
     def test_conflicting_manual_destination_is_not_overwritten(self):
         rows=[{'id':'a','relative':'메일 묶음/회의록.txt','name':'회의록.txt','destination':TARGET,'method':'rule'},
@@ -120,7 +121,7 @@ class FlatDestinationBundles(unittest.TestCase):
         before=self.snapshot();plan,journal=self.move()
         self.assertEqual(self.snapshot(),{TARGET+'/A 설계사 회신 묶음/회의록.pdf':b'synthetic cover',
             TARGET+'/A 설계사 회신 묶음/1. 붙임/회의록 도면.txt':b'synthetic drawing'})
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
     def test_same_named_loose_files_never_overwrite_and_undo_restores_names(self):
         self.add('회의록.txt',b'first')
@@ -129,7 +130,7 @@ class FlatDestinationBundles(unittest.TestCase):
         journal=app.execute_all(plan['id'],[{'id':r['id'],'destination':r['destination']} for r in plan['rows']],True)
         self.assertEqual(sorted(self.snapshot().values()),[b'first',b'second'])
         self.assertEqual(set(self.snapshot()),{TARGET+'/회의록.txt',TARGET+'/회의록 (2).txt'})
-        app.undo(journal['id']);self.assertEqual(self.snapshot(),before)
+        app.undo(journal['id']);self.assertEqual(undone(self.snapshot(),before),before)
 
 
 if __name__=='__main__':unittest.main()

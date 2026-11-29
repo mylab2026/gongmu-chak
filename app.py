@@ -3488,7 +3488,8 @@ COOP_CONTEXT = re.compile(r'협의\s*자료|협의\s*기록|공문|학내\s*안�
 
 
 def source_parts(row, inbox=INBOX):
-    return [p for p in PurePosixPath(row['relative']).parent.parts if p not in ('.', *INBOXES, inbox)]
+    # '되돌린 자료_YYMMDD_HHMM'은 되돌리기가 만든 보관 폴더라 원래 폴더 맥락에서 뺀다(다시 정리할 때 처음과 같게).
+    return [p for p in PurePosixPath(row['relative']).parent.parts if p not in ('.', *INBOXES, inbox) and not UNDO_BUCKET.match(p)]
 
 
 def context_path(parts, paths, pattern):
@@ -4813,7 +4814,16 @@ def finish_plan(plan_id):
 
 
 def run_journals(project_id):
-    journals=[j for j in (read_json(p) for p in (DATA / 'history').glob('*.json')) if j and j.get('projectId')==project_id and 'entries' in j]
+    """이 사업의 회차와, 같은 폴더에 있던 삭제한 사업의 회차(같은 폴더라 함께 최신부터 되돌린다)."""
+    project=get_project(project_id)
+    live={p['id'] for p in projects()}
+    def same_root(j):
+        try:
+            return Path(j.get('root') or '').resolve()==Path(project['root']).resolve()
+        except (OSError,ValueError):
+            return False
+    journals=[j for j in (read_json(p) for p in (DATA / 'history').glob('*.json'))
+              if j and 'entries' in j and (j.get('projectId')==project_id or (j.get('projectId') not in live and same_root(j)))]
     return sorted(journals,key=lambda j:(j.get('atKst') or j.get('at') or '',j['id']),reverse=True)
 
 
@@ -4833,9 +4843,54 @@ def history_runs(project_id):
         live=journal_live(j)
         runs.append({'id':j['id'],'at':j.get('atKst') or j.get('at'),'moved':count('moved','prepared'),'restored':count('restored'),
                      'blocked':count('undo-blocked'),'held':sum(e.get('status')=='moved' for e in j.get('inboxMoves',[])),
-                     'undoneAt':j.get('undoAtKst') if not live else '','canUndo':live and not newer_live,'waitNewer':live and newer_live})
+                     'undoneAt':j.get('undoAtKst') if not live else '','canUndo':live and not newer_live,'waitNewer':live and newer_live,
+                     'undoFolder':j.get('undoFolder','') if not live else '','deletedProject':j.get('projectId')!=project_id})
         newer_live=newer_live or live
     return runs
+
+
+UNDO_FOLDER='되돌린 자료'
+UNDO_BUCKET=re.compile(r'^되돌린 자료(?:_\d{6}_\d{4})?(?: \(\d+\))?$')
+
+
+def undo_folder_name(root, journal):
+    """2026-11-29 LIM: 되돌린 파일·폴더는 정리 전 모습 그대로 사업 폴더 맨 위 '되돌린 자료_YYMMDD_HHMM'에 모은다.
+    표준 트리는 빈 폴더라도 그대로 둔다(되돌린 뒤 다시 정리할 수 있게)."""
+    stamp=re.sub(r'\D','',str(journal.get('atKst') or journal.get('at') or ''))
+    base=UNDO_FOLDER+('_'+stamp[2:8]+'_'+stamp[8:12] if len(stamp)>=12 else '')
+    name=base;number=2
+    while (root/name).exists():
+        name=base+' ('+str(number)+')';number+=1
+    return name
+
+
+def undo_project(journal):
+    """되돌릴 회차의 사업. 삭제한 사업이면 기록에 남은 폴더 경로로 되돌린다(같은 폴더에 다시 등록한 사업의 이력 화면에서)."""
+    project=next((p for p in projects() if p['id']==journal['projectId']),None)
+    if project:
+        return project,root_available(project)
+    root=Path(journal.get('root') or '')
+    if not root.is_dir():
+        fail('삭제한 사업의 폴더를 찾을 수 없습니다. 폴더 위치를 확인해주세요.')
+    return None,root
+
+
+def forget_undone_learning(pid, journal):
+    """되돌린 회차에서 배운 '같은 이름 → 같은 칸' 기록은 지운다. 되돌린 뒤 다시 정리할 때 되돌린 결과를 따라가지 않게
+    (2026-11-29: '회의록'을 시공단계 회의 칸에 넣었다가 되돌렸는데 기획 회의록까지 그 칸으로 가던 문제)."""
+    with LOCK:
+        project=get_project(pid);learned=project.get('learned') or {}
+        changed=False
+        for entry in journal['entries']:
+            if entry['status']!='restored' or entry.get('kind')=='directory':
+                continue
+            key=normalize_stem(PurePosixPath(entry['source']).name)
+            value=learned.get(key)
+            folder=name_path(str(PurePosixPath(entry['destination']).parent))
+            if value and (folder==value or folder.startswith(value+'/')):
+                learned.pop(key,None);changed=True
+        if changed:
+            project['learned']=learned;store_project(project)
 
 
 def undo(journal_id):
@@ -4843,70 +4898,67 @@ def undo(journal_id):
     journal = read_json(path)
     if not journal:
         fail('실행 기록을 찾을 수 없습니다.')
-    project = get_project(journal['projectId'])
-    root = root_available(project)
+    project, root = undo_project(journal)
     journal['undoAtKst']=run_history.stamp()
+    if not journal.get('undoFolder'):
+        # 2026-11-29 LIM: '계속 문서 정리'를 누르면 되돌린 자료가 다시 표준 트리로 정리되도록 정리할 문서 모음 안에 둔다.
+        inbox=inbox_of(project) if project else next((name for name in INBOXES if (root/name).is_dir()),INBOX)
+        journal['undoFolder']=inbox+'/'+undo_folder_name(root/inbox,journal)
+    bucket=journal['undoFolder']
+    def back(relative):
+        parts=PurePosixPath(relative).parts
+        return bucket+'/'+'/'.join(parts[1:] if parts and parts[0] in INBOXES else parts)
     record_run_event('되돌리기 시작',journal=journal)
     journal['folderRestoreErrors'] = []
     restored = []
-    # Undo is decided from the folder itself (source/destination present, fingerprint), so saving progress in
-    # batches is safe: a rerun after a crash finds already-restored files in place and marks them restored.
+    # Undo is decided from the folder itself (bucket/destination present, fingerprint), so saving progress in
+    # batches is safe: a rerun after a crash finds already-restored files in the bucket and marks them restored.
     writer = JournalWriter(path, journal)
+    writer.flush()
+    def put_back(entry, fingerprint_entry):
+        target, destination = safe_path(root, back(entry['source'])), safe_path(root, entry['destination'])
+        if target.exists():
+            if not destination.exists() and (entry.get('kind') == 'directory' or unchanged(target, fingerprint_entry)):
+                return False
+            fail('되돌린 자료 폴더에 같은 이름이 있어 덮어쓰지 않았습니다.')
+        if not (destination.is_dir() and not any(destination.iterdir()) if entry.get('kind') == 'directory' else unchanged(destination, fingerprint_entry)):
+            fail('이동 후 수정된 파일이라 자동으로 되돌리지 않았습니다.')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        move_no_replace(destination, target)
+        return True
     for relative in sorted(set(journal.get('cleanupCandidates', [])) | set(journal.get('removedFolders', [])), key=lambda p: p.count('/')):
         try:
-            safe_path(root, relative).mkdir(parents=True, exist_ok=True)
+            safe_path(root, back(relative)).mkdir(parents=True, exist_ok=True)  # 정리 전 빈 폴더까지 그대로
         except (OSError, ValueError) as error:
-            journal['folderRestoreErrors'].append({'path': relative, 'reason': str(error)})
+            journal['folderRestoreErrors'].append({'path': back(relative), 'reason': str(error)})
     for item in reversed(journal.get('leftoverMoves', [])):
         if item.get('status') != 'moved':
             continue
         try:
-            source, destination = safe_path(root, item['source']), safe_path(root, item['destination'])
-            if not source.exists() and destination.exists():
-                move_no_replace(destination, source); item['status'] = 'restored'
+            target, destination = safe_path(root, back(item['source'])), safe_path(root, item['destination'])
+            if not target.exists() and destination.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                move_no_replace(destination, target); item['status'] = 'restored'; item['restoredTo'] = back(item['source'])
         except (OSError, ValueError) as error:
             item['status'] = 'undo-blocked'; item['error'] = str(error)
-    for entry in reversed(journal.get('inboxMoves', [])):  # 정리할 문서 모음으로 옮긴 보류 파일
-        if entry['status'] not in ('moved', 'prepared', 'undo-blocked'):
-            continue
-        try:
-            source, destination = safe_path(root, entry['source']), safe_path(root, entry['destination'])
-            if source.exists():
-                if not destination.exists() and unchanged(source, entry):
-                    entry['status'] = 'restored'
-                    continue
-                fail('원래 위치에 파일이 있어 덮어쓰지 않았습니다.')
-            if not (destination.is_dir() and not any(destination.iterdir()) if entry.get('kind') == 'directory' else unchanged(destination, entry)):
-                fail('이동 후 수정된 파일이라 자동으로 되돌리지 않았습니다.')
-            move_no_replace(destination, source)
-            entry['status'] = 'restored'
-            if entry.get('kind') != 'directory':
-                restored.append((entry['destination'], entry['source']))
-        except (OSError, ValueError) as error:
-            entry['status'] = 'undo-blocked'
-            entry['error'] = str(error)
-    for entry in reversed(journal['entries']):
-        if entry['status'] not in ('moved', 'prepared', 'undo-blocked'):
-            continue
-        try:
-            source = safe_path(root, entry['source'])
-            destination = safe_path(root, entry['destination'])
-            if source.exists():
-                if not destination.exists() and unchanged(source, entry):
-                    entry['status'] = 'restored'
-                    continue
-                fail('원래 위치에 파일이 있어 덮어쓰지 않았습니다.')
-            if not (destination.is_dir() and not any(destination.iterdir()) if entry.get('kind')=='directory' else unchanged(destination, {**entry,'fingerprint':entry.get('postFingerprint') or entry.get('fingerprint')})):
-                fail('이동 후 수정된 파일이라 자동으로 되돌리지 않았습니다.')
-            move_no_replace(destination, source)
-            entry['status'] = 'restored'
-            if entry.get('kind')!='directory':restored.append((entry['destination'],entry['source']))
-        except (OSError, ValueError) as error:
-            entry['status'] = 'undo-blocked'
-            entry['error'] = str(error)
-        writer.step()
+    for group, entries in (('inbox', journal.get('inboxMoves', [])), ('entries', journal['entries'])):
+        for entry in reversed(entries):
+            if entry['status'] not in ('moved', 'prepared', 'undo-blocked'):
+                continue
+            try:
+                check = entry if group == 'inbox' else {**entry,'fingerprint':entry.get('postFingerprint') or entry.get('fingerprint')}
+                if put_back(entry, check) and entry.get('kind') != 'directory':
+                    restored.append((entry['destination'], back(entry['source'])))
+                entry['status'] = 'restored'; entry['restoredTo'] = back(entry['source']); entry.pop('error', None)
+            except (OSError, ValueError) as error:
+                entry['status'] = 'undo-blocked'
+                entry['error'] = str(error)
+            if group == 'entries':
+                writer.step()
     writer.flush()
-    carry_collection_marks(project['id'],restored)
+    if project:
+        carry_collection_marks(project['id'],restored)
+        forget_undone_learning(project['id'],journal)
     for entry in journal['entries']:
         if entry.get('shortcut') and entry['status'] == 'restored':
             try:
@@ -4920,13 +4972,13 @@ def undo(journal_id):
     for repair in reversed(journal.get('referenceRepairs',[])):
         entry=by_id.get(repair.get('rowId'))
         if entry and entry['status']!='restored':continue
-        location=repair['oldPath'] if entry else repair['path']
+        location=back(repair['oldPath']) if entry else repair['path']
         link=safe_path(root,location)
         try:
             if not link.is_file() or file_hash(link)!=repair.get('afterHash'):continue
             if repair.get('beforeBytes'):
                 link.write_bytes(base64.b64decode(repair['beforeBytes']));os.utime(link,ns=(link.stat().st_atime_ns,repair['beforeMtime']))
-            link_index.pop(repair['path'],None);link_index[repair['oldPath']]=repair['oldRecord'];repair['restored']=True
+            link_index.pop(repair['path'],None);link_index[location]=repair['oldRecord'];repair['restored']=True
         except (OSError,ValueError):pass
     for link in journal.get('folderShortcuts',[]):
         related=[e for e in journal['entries'] if e['id'] in link['rowIds']]
@@ -4943,8 +4995,11 @@ def undo(journal_id):
             pass
     if journal.get('folderShortcuts') or journal.get('referenceRepairs'):
         atomic_json(index_path,link_index)
+    # 표준 트리(사업 폴더 구조, 이 회차가 만든 표준 폴더 포함)는 빈 폴더라도 남긴다. 옮기며 생긴 묶음 폴더('A 260303 현장 협의')·
+    # 보류 모음 폴더처럼 표준 트리가 아닌 빈 폴더만 지운다.
+    standard=set(journal.get('createdFolders', []))|(set(tree_paths(project['tree'])) if project else set())
     made = [d for e in journal['entries'] if e['status'] == 'restored' for d in e.get('madeDirs', [])]
-    for relative in sorted(set(journal.get('createdFolders', [])) | set(made) | set(journal.get('referenceDirs', [])) | set(journal.get('leftoverDirs', [])) | set(journal.get('inboxDirs', [])), key=lambda p: p.count('/'), reverse=True):
+    for relative in sorted((set(made) | set(journal.get('referenceDirs', [])) | set(journal.get('leftoverDirs', [])) | set(journal.get('inboxDirs', []))) - standard, key=lambda p: p.count('/'), reverse=True):
         try:
             safe_path(root, relative).rmdir()  # Only folders this run created, and only if still empty.
         except (OSError, ValueError):
@@ -5598,9 +5653,18 @@ def group_contract_results(result):
     return result
 
 
+def project_record(pid, root=''):
+    """등록된 사업, 없으면 삭제한 사업 기록(이력 기록·되돌리기에 쓴다)."""
+    live=next((p for p in projects() if p['id']==pid),None)
+    if live:
+        return live
+    archived=[p for p in read_json(DATA / 'deleted-projects.json', []) or [] if p.get('id')==pid]
+    return archived[-1] if archived else {'id':pid,'name':'삭제한 사업','root':root,'tree':[]}
+
+
 def record_run_event(kind, *, plan=None, journal=None, finish=None):
-    pid=(plan or journal or finish)['projectId']
-    return run_history.record(DATA,get_project(pid),kind,atomic_json,plan=plan,journal=journal,finish=finish,folder=effective_folder)
+    item=plan or journal or finish
+    return run_history.record(DATA,project_record(item['projectId'],item.get('root','')),kind,atomic_json,plan=plan,journal=journal,finish=finish,folder=effective_folder)
 
 
 def history_archive(pid):
@@ -5622,7 +5686,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.6','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.7','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -6438,7 +6502,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.6-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.7-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':
@@ -6553,7 +6617,11 @@ def dispatch(action, payload):
             journal=read_json(DATA / 'history' / (valid_name(payload['id']) + '.json'))
             if not journal:
                 fail('실행 기록을 찾을 수 없습니다.')
-            if any(r['waitNewer'] for r in history_runs(journal['projectId']) if r['id']==journal['id']):
+            scope=payload.get('project') or journal['projectId']
+            runs=history_runs(scope)
+            if not any(r['id']==journal['id'] for r in runs):
+                fail('이 사업의 정리 회차가 아닙니다.')
+            if any(r['waitNewer'] for r in runs if r['id']==journal['id']):
                 fail('뒤에 정리한 회차가 남아 있습니다. 최신 회차부터 차례로 되돌려주세요.')
         return undo(payload['id'])
     fail('지원하지 않는 요청입니다.')

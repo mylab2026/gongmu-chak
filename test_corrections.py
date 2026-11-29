@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import app
+from undo_support import undone, restored
 
 
 class ScreenshotCorrections(unittest.TestCase):
@@ -69,7 +70,7 @@ class ScreenshotCorrections(unittest.TestCase):
         journal=self.execute(plan);target=self.root/self.cons_folder/row['proposedName']
         self.assertEqual(target.read_bytes(),b'construction original');self.assertFalse(original.exists())
         self.assertTrue((self.root/self.tech_root/'2 작업지시서').is_dir())
-        app.undo(journal['id']);self.assertEqual(original.read_bytes(),b'construction original');self.assertFalse(target.exists())
+        app.undo(journal['id']);self.assertEqual(restored(self.root,original.relative_to(self.root).as_posix()).read_bytes(),b'construction original');self.assertFalse(target.exists())
 
     def test_stale_service_branch_contract_id_does_not_override_verified_kind(self):
         original=self.write(self.tech_root+'/1. 계약서.pdf',b'construction misbound id')

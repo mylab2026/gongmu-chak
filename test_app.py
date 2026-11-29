@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, restored
 
 
 class FileOperations(unittest.TestCase):
@@ -56,8 +57,12 @@ class FileOperations(unittest.TestCase):
         self.assertEqual(journal['entries'][0]['status'], 'moved')
         result = app.undo(journal['id'])
         self.assertEqual(result['entries'][0]['status'], 'restored')
-        self.assertTrue(source.exists())
+        # 2026-11-29 LIM: 되돌린 파일은 정리할 문서 모음의 '되돌린 자료_날짜_시각'에 정리 전 경로 그대로 모인다.
+        back = self.root / result['entries'][0]['restoredTo']
+        self.assertRegex(result['entries'][0]['restoredTo'], r'^0 정리할 문서 모음/되돌린 자료_\d{6}_\d{4}/')
+        self.assertEqual(back.read_bytes(), b'contract')
         self.assertFalse(dest.exists())
+        self.assertTrue((self.root / '01 공통/계약서').is_dir())  # 표준 폴더는 빈 폴더라도 남는다
 
     def test_collision_does_not_overwrite(self):
         source = self.write_file()
@@ -81,12 +86,15 @@ class FileOperations(unittest.TestCase):
         (self.root / '01 공통/계약서/계약서.pdf').write_bytes(b'edited')
         self.assertEqual(app.undo(journal['id'])['entries'][0]['status'], 'undo-blocked')
 
-    def test_original_collision_during_undo(self):
+    def test_new_file_at_original_place_does_not_block_undo(self):
+        # 되돌린 자료 폴더로 모으므로 원래 자리에 새로 생긴 파일과 겹치지 않고, 그 파일도 건드리지 않는다.
         source = self.write_file()
         journal = self.execute_first(self.plan())
         source.write_bytes(b'new file')
-        self.assertEqual(app.undo(journal['id'])['entries'][0]['status'], 'undo-blocked')
+        result = app.undo(journal['id'])
+        self.assertEqual(result['entries'][0]['status'], 'restored')
         self.assertEqual(source.read_bytes(), b'new file')
+        self.assertEqual((self.root / result['entries'][0]['restoredTo']).read_bytes(), b'contract')
 
     def test_inbox_only_and_empty_project(self):
         self.assertEqual(self.plan()['rows'], [])
@@ -136,7 +144,7 @@ class FileOperations(unittest.TestCase):
         app.SELECTIONS['new'] = str(moved_root)
         app.reconnect(self.project['id'], 'new')
         self.assertEqual(app.undo(journal['id'])['entries'][0]['status'], 'restored')
-        self.assertTrue((moved_root / app.INBOX / '계약서.pdf').exists())
+        self.assertTrue(restored(moved_root, app.INBOX + '/계약서.pdf').exists())
 
     def test_no_contract_project_persists(self):
         self.assertEqual(app.get_project(self.project['id'])['contracts'], [])
@@ -395,7 +403,7 @@ class FileOperations(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.execute_first(plan)
         app.undo(journal['id'])
-        self.assertTrue(source.exists())
+        self.assertTrue(restored(self.root, source.relative_to(self.root).as_posix()).exists())
 
     def test_failed_move_has_explicit_row_error(self):
         self.write_file()
@@ -462,8 +470,9 @@ class FileOperations(unittest.TestCase):
         self.assertTrue((self.root / '01 공통/계약서').exists())
         self.assertIn('기존 자료/하위/빈 폴더', journal['removedFolders'])
         app.undo(journal['id'])
-        self.assertEqual(source.read_bytes(), b'original')
-        self.assertTrue(old.is_dir())
+        self.assertEqual(restored(self.root, '기존 자료/하위/문서.txt').read_bytes(), b'original')
+        self.assertTrue(restored(self.root, '기존 자료/하위/빈 폴더').is_dir())  # 정리 전 빈 폴더까지 그대로
+        self.assertTrue((self.root / '01 공통/계약서').is_dir())
 
     def test_temp_file_only_folder_is_gathered_not_deleted(self):
         old = self.root / '이전'
@@ -479,7 +488,7 @@ class FileOperations(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertIn('이전', journal['removedFolders'])
         app.undo(journal['id'])
-        self.assertEqual(ignored.read_bytes(), b'NEVER DELETE')  # 되돌리면 제자리
+        self.assertEqual(restored(self.root, '이전/~$잠긴문서.docx').read_bytes(), b'NEVER DELETE')  # 되돌린 자료 폴더의 원래 경로로
 
     def test_retarget_is_persisted_but_does_not_move_file(self):
         source = self.write_file('문서.txt')
@@ -567,7 +576,7 @@ class FileOperations(unittest.TestCase):
         self.assertEqual((folder / '견적서.pdf').read_bytes(), b'existing')
         self.assertEqual(sorted(p.read_bytes() for p in folder.glob('견적서 (*).pdf')), [b'first', b'second!'])
         app.undo(journal['id'])
-        self.assertEqual((self.root / app.INBOX / 'b/견적서.pdf').read_bytes(), b'second!')
+        self.assertEqual(restored(self.root, app.INBOX + '/b/견적서.pdf').read_bytes(), b'second!')
         self.assertEqual(sorted(p.name for p in folder.iterdir()), ['견적서.pdf'])
 
     def test_plan_does_not_hash_files(self):
@@ -832,7 +841,7 @@ class FileOperations(unittest.TestCase):
         self.assertEqual(app.browse_folder(self.project['id'], '01 공통')['total'], 2)
 
 
-    def test_folders_created_only_when_move_runs_and_undo_removes_them(self):
+    def test_folders_created_only_when_move_runs_and_undo_keeps_them(self):
         root = self.base / '새 사업'
         root.mkdir()
         (root / '기존').mkdir()
@@ -847,8 +856,9 @@ class FileOperations(unittest.TestCase):
         self.assertTrue((root / '1 시공/2 사진').is_dir())
         self.assertIn('1 시공/2 사진', journal['createdFolders'])
         app.undo(journal['id'])
-        self.assertTrue((root / '기존/260305 착공계.pdf').exists())
-        self.assertFalse((root / '1 시공').exists())
+        self.assertTrue(restored(root, '기존/260305 착공계.pdf').exists())
+        # 2026-11-29 LIM: 표준 폴더 트리는 빈 폴더라도 남긴다(다시 정리할 수 있게).
+        self.assertTrue((root / '1 시공/1 착공계').is_dir() and (root / '1 시공/2 사진').is_dir())
 
     def test_attachment_stays_with_main_document_without_shortcut(self):
         tree = [{'label': app.INBOX}, {'label': '1 공통', 'children': [{'label': '1 보고자료'}, {'label': '2 공문'}]}]
@@ -870,7 +880,7 @@ class FileOperations(unittest.TestCase):
         self.assertEqual(list(self.root.rglob('*.lnk')), [])
         self.assertEqual([r['name'] for r in self.plan()['rows']], [])
         app.undo(journal['id'])
-        self.assertEqual((folder / '붙임 공문.pdf').read_bytes(), b'letter')
+        self.assertEqual(restored(self.root, (folder / '붙임 공문.pdf').relative_to(self.root).as_posix()).read_bytes(), b'letter')
 
     def test_attached_rows_follow_main_and_can_be_detached(self):
         tree = [{'label': app.INBOX}, {'label': '1 공통', 'children': [{'label': '1 보고자료'}, {'label': '2 공문'}, {'label': '3 기타'}]}]
@@ -920,7 +930,7 @@ class FileOperations(unittest.TestCase):
         journal = app.execute_all(plan['id'], [{'id': r['id'], 'destination': r['destination']} for r in plan['rows']])
         self.assertTrue((self.root / '2 설계단계/1 설계 용역/2 용역사에 제공 한 자료/A 도면/KD파워/101 단선도.dwg').exists())
         app.undo(journal['id'])
-        self.assertTrue((deep / '101 단선도.dwg').exists())
+        self.assertTrue(restored(self.root, (deep / '101 단선도.dwg').relative_to(self.root).as_posix()).exists())
         self.assertFalse((self.root / '2 설계단계/1 설계 용역/2 용역사에 제공 한 자료/A 도면').exists())
 
     def test_multi_select_retarget_keeps_structure_below_common_folder(self):

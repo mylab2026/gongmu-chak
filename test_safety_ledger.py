@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import app
+from undo_support import undone, bucket_of, restored
 
 FILES = {
     '251216 기본안전보건대장 보완/본문.hwp': b'BASIC',
@@ -64,7 +65,7 @@ class SafetyLedger(unittest.TestCase):
         self.assertTrue(any(k.startswith(root + '/3 공사안전보건대장/') and k.endswith('공사안전보건대장/1차/대장.hwp') for k in after), after.keys())
         self.assertEqual(sorted(after.values()), sorted(before.values()))
         app.undo(journal['id'])
-        self.assertEqual(self.files(), before)
+        self.assertEqual(undone(self.files(),before),before)
 
     def test_ledger_inside_a_mapped_deliverable_stays_and_held_bundle_moves_whole(self):
         # 63동 수동 정리와 같게: 설계 '최종 성과품' 속 '9 설계안전보건대장'은 성과품 묶음에 남고,
@@ -90,7 +91,7 @@ class SafetyLedger(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.root / root / '1 기본안전보건대장').rglob('*') if p.is_file()),
                          ['251111 기본안전보건대장.hwp', '보완_날인본.pdf'])
         app.undo(journal['id'])
-        self.assertEqual({k: v for k, v in self.files().items()}, extra)
+        self.assertEqual(undone(self.files(), extra), extra)
 
     def test_existing_ledger_folder_gets_the_three_kind_folders(self):
         # 2026-11-28 LIM 화면: '7 안전보건대장'만 생기고 안이 나뉘지 않았다 → 이미 있는 대분류에도 종류 폴더를 채운다.
