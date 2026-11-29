@@ -2475,7 +2475,7 @@ def round_label(siblings,n):
     return f'{n} '+re.sub(r'\d+차',f'{n}차',sample,count=1)
 
 
-def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
+def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None,covers=None):
     """Inside one contract branch, map the user's own folders to the standard child.
     Returns (target, tail, why, status, unit). unit: parts index of the source folder that decided (or None).
 
@@ -2560,6 +2560,12 @@ def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
     def meaningful(part):
         value=semantic_label(part)
         return not (len(value)<2 or value in GENERIC_LABELS or value in BRANCH_SELF_WORDS or unit_matches(part,branch))
+    def event_bundle(k):
+        # 날짜로 시작하는 업무 폴더('260303 현장 협의')에 사진이 아닌 문서(갑지)가 바로 들어 있으면 하나의 업무 묶음이다.
+        part=rest[k]
+        if not DATE_FOLDER.match(part) or not re.sub(r'^[\d.\-_\s]+','',part).strip():
+            return False
+        return '/'.join(parts[:base+k+1]) in (covers or ())
     first=next((k for k,part in enumerate(rest) if meaningful(part)),None)
     if first is not None:
         head=rest[first]
@@ -2625,6 +2631,8 @@ def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
             break
         if any(meaningful(x) and '사진' not in semantic_label(x) and not DATE_FOLDER.match(x) for x in rest[start:j]):
             break
+        if any(event_bundle(k) for k in range(start,j)):
+            break  # 2026-11-29(LIM): '260303 현장 협의/회의록 + 사진' — 갑지가 있는 날짜 업무 폴더의 사진은 그 묶음을 따른다.
         phase='공사전' if re.search(r'공사전|착공전',value) else '공사후' if re.search(r'준공|공사후|완료',value) else ''
         if not phase:
             later='/'.join(rest[j+1:])
@@ -2642,12 +2650,17 @@ def scoped_target(paths,parts,name='',inventory=None,aliases=None,memo=None):
         if not target:
             continue
         if semantic_label(PurePosixPath(target).name) in ('기타공문','회의및협의기록'):
+            if j==start and event_bundle(j):
+                found=(target,j);break  # 갑지가 있는 날짜 회의 묶음: 안쪽 '사진' 폴더 이름으로 쪼개지 않는다.
             broad=broad or (target,j);continue
         found=(target,j);break
     found=found or broad
     if found:
         target,j=found
         tail=rest[j+1:]
+        if j==start and event_bundle(j):
+            # 바깥 업무 폴더 없이 가지 바로 아래 놓인 날짜 업무 묶음은 폴더 이름째(갑지와 사진 폴더가 한 폴더에) 들어가고 그 칸의 A·B·C 이름을 받는다.
+            return target,'/'.join(rest[j:]),rest[j]+' → '+PurePosixPath(target).name+' (묶음째)','unit',base+j
         # '완수계' → '완수계 공문 및 검사 조서'처럼 같은 말로 시작하는 하위 폴더가 하나면 그 안으로.
         kids=[p for p in children if str(PurePosixPath(p).parent)==target]
         word=semantic_label(rest[j])
@@ -2744,6 +2757,8 @@ def map_scoped(project,rows,paths,inbox=INBOX):
     2026-11-27: 사용자 업무 묶음(표준 항목이 섞이지 않은 폴더)은 묶음째 한 곳으로 보내거나 묶음째 보류한다."""
     branches=set(contract_branches(paths))
     inventory=source_inventory(rows,inbox)
+    # 갑지(사진이 아닌 문서)가 바로 들어 있는 원래 폴더. 정리할 문서 모음 안의 파일도 센다(source_parts 기준).
+    covers={'/'.join(source_parts(r,inbox)) for r in rows if r.get('kind')!='directory' and Path(r['name']).suffix.lower() not in IMAGE_SUFFIXES}
     aliases=contract_aliases(project,paths)
     variants=collections.defaultdict(set)
     decided=[]
@@ -2759,7 +2774,7 @@ def map_scoped(project,rows,paths,inbox=INBOX):
         contractish=bool(re.search(r'계약서|원인행위|계약변경|변경계약',row['name']) and Path(row['name']).suffix.lower() in CONTRACT_FORMATS)
         key=(tuple(parts),contractish)
         if key not in memo:
-            memo[key]=scoped_target(paths,parts,row['name'],inventory,aliases,memo)
+            memo[key]=scoped_target(paths,parts,row['name'],inventory,aliases,memo,covers)
         target,tail,why,status,unit=memo[key]
         if not status:
             continue
@@ -4330,6 +4345,11 @@ def retarget_many(plan_id, row_ids, destination, keep_folder=''):
     unit = PurePosixPath(keep_folder).parts if keep_folder else ()
     if unit and all(x[:len(unit)] == unit for x in parents):
         common = len(unit) - 1  # 묶음으로 옮길 때는 원래 폴더 이름을 하위 폴더로 유지한다
+    elif not unit and common and len(set(parents)) > 1 and any(len(x) == common for x in parents):
+        # 2026-11-29(LIM): 갑지(조치결과.xlsx)와 그 아래 '사진' 폴더를 함께 골라 옮기면 갑지만 낱개로, 사진 폴더만 'A 사진'으로
+        # 흩어졌다. 공통 폴더 바로 아래 파일과 하위 폴더가 함께 선택되면 하나의 묶음이므로 공통 폴더 이름(PUNCH LIST)째 옮긴다.
+        common -= 1
+        unit = parents[0][:common + 1]
     for row, parent in zip(rows, parents):
         row.update(change)
         release_bundle_hold(row)
@@ -4778,6 +4798,32 @@ def finish_plan(plan_id):
     plan['finished'] = True
     record_run_event('정리 마침',plan=plan,finish=result)
     return result
+
+
+def run_journals(project_id):
+    journals=[j for j in (read_json(p) for p in (DATA / 'history').glob('*.json')) if j and j.get('projectId')==project_id and 'entries' in j]
+    return sorted(journals,key=lambda j:(j.get('atKst') or j.get('at') or '',j['id']),reverse=True)
+
+
+def journal_live(journal):
+    """아직 되돌리지 않은(이동 상태로 남은) 파일이 있는 회차."""
+    return any(e.get('status') in ('moved','prepared','undo-blocked') for e in journal.get('entries',[])+journal.get('inboxMoves',[]))
+
+
+def history_runs(project_id):
+    """2026-11-29(LIM): 정리 회차를 날짜·시각으로 보여 주고 프로그램 안에서 되돌린다(챗봇은 설명만).
+    되돌리기는 최신 회차부터: 뒤 회차가 같은 파일을 다시 옮겼을 수 있어서다."""
+    get_project(project_id)
+    runs=[];newer_live=False
+    for j in run_journals(project_id):
+        files=[e for e in j.get('entries',[]) if e.get('kind')!='directory']
+        count=lambda *k:sum(e.get('status') in k for e in files)
+        live=journal_live(j)
+        runs.append({'id':j['id'],'at':j.get('atKst') or j.get('at'),'moved':count('moved','prepared'),'restored':count('restored'),
+                     'blocked':count('undo-blocked'),'held':sum(e.get('status')=='moved' for e in j.get('inboxMoves',[])),
+                     'undoneAt':j.get('undoAtKst') if not live else '','canUndo':live and not newer_live,'waitNewer':live and newer_live})
+        newer_live=newer_live or live
+    return runs
 
 
 def undo(journal_id):
@@ -5542,7 +5588,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.5','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.6','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -5589,8 +5635,12 @@ def history_summary(pid, full=False):
     return {'name':valid_name(project['name']+'-공무착착-정리이력.txt'),'text':'\n'.join(lines)+'\n'}
 
 
-CONTRACTOR_WORDS=re.compile(r'시공사|시공업체|시공자|도급사|도급업체|건설사|현장대리인')
+CONTRACTOR_WORDS=re.compile(r'시공사|시공업체|시공자|도급|건설사|현장대리인')  # 2026-11-29 LIM: '도급공사 공문'도 같은 범위
 CONTRACTOR_LETTER_FOLDERS=re.compile(r'기타\s*공문|공문|착공계|준공계|지출\s*서류|기성|설계\s*변경|승인\s*요청|하도급')
+
+
+NOT_LETTER={'.xlsx','.xls','.xlsm','.csv','.pptx','.ppt','.dwg','.dxf','.mp4','.mov','.avi','.zip','.7z','.alz','.egg','.skp','.ifc','.rvt'}
+IMAGE_SUFFIXES={'.jpg','.jpeg','.png','.heic','.gif','.bmp','.tif','.tiff','.webp'}
 
 
 def contractor_letter_scope(project, conditions):
@@ -5620,9 +5670,13 @@ def run_collection(pid,cid,group_contracts=True):
         scoped=[f for f in files if f['relative'].startswith(prefixes)]
         files=scoped or files
         scope=scope if scoped else None
+    letters=requires_official_structure(c)
     for file in files:
         relative=file['relative'];suffix=Path(file['name']).suffix.lower()
         if relative.startswith(EXPORT_DIR+'/') or suffix=='.lnk':continue
+        # 2026-11-29 LIM: 공문 찾기가 너무 오래 걸림 — 엑셀·발표자료·도면·동영상·압축은 공문일 수 없어 AI에게 보내지 않는다.
+        # 사진은 공문 칸(범위) 안이거나 이름에 '공문'이 있을 때만(스캔한 공문일 수 있음).
+        if letters and (suffix in NOT_LETTER or (suffix in IMAGE_SUFFIXES and not scope and '공문' not in file['name'])):continue
         if c.get('semanticQuery') and suffix not in set(doctext.TEXT_TYPES)|PHOTO_EXT|{'.zip'}:continue
         if c.get('types')==['사진'] and suffix not in PHOTO_EXT:continue
         fp=f"{file['size']}:{file['mtime']}";record=texts.get(relative) or {}
@@ -6342,7 +6396,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.5-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.6-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':
@@ -6450,7 +6504,15 @@ def dispatch(action, payload):
         return run_collection(payload['id'],payload['cid'])
     if action == '/collection-verify':
         return verify_collection(payload['id'],payload['cid'],payload.get('relatives'))
+    if action == '/history-runs':
+        return history_runs(payload['id'])
     if action == '/undo':
+        if payload.get('fromHistory'):
+            journal=read_json(DATA / 'history' / (valid_name(payload['id']) + '.json'))
+            if not journal:
+                fail('실행 기록을 찾을 수 없습니다.')
+            if any(r['waitNewer'] for r in history_runs(journal['projectId']) if r['id']==journal['id']):
+                fail('뒤에 정리한 회차가 남아 있습니다. 최신 회차부터 차례로 되돌려주세요.')
         return undo(payload['id'])
     fail('지원하지 않는 요청입니다.')
 

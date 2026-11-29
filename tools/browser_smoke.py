@@ -129,7 +129,7 @@ def main():
                     page.locator('#supportClose').click()
                     result['support_preview_opt_in_edit_download_read_only']=True
                     expect(page.locator('#downloadHistory')).to_be_visible()
-                    assert '챗봇의 도움이 필요할 때' in page.locator('#historyDownloadHint').inner_text()
+                    assert '챗봇은 무엇이 어디로 갔는지 설명만' in page.locator('#historyDownloadHint').inner_text()
                     page.locator('#historyProject').select_option(move_project['id'])
                     with page.expect_download() as downloaded:page.locator('#downloadHistory').click()
                     history=downloaded.value;history.save_as(str(output/'sample-history-before.zip'))
@@ -394,6 +394,9 @@ def main():
                         statuses=[item['status'] for e in snapshots[0]['events'] for item in e.get('journal',{}).get('entries',[])]
                         assert 'moved' in statuses and 'restored' in statuses
                     result['cumulative_zip_preserves_move_and_undo']=True
+                    run=page.locator('#historyRuns .history-run').first;run.wait_for(state='visible')
+                    assert '되돌림' in run.inner_text() and page.locator('[data-undo-run]').count()==0, run.inner_text()
+                    result['history_run_list_shows_undone']=run.inner_text()
                     page.locator('#sideManage').click();page.locator('#recheckRun').wait_for(state='visible')
                     expect(page.locator('#collection h1')).to_have_text('점검·인수인계')
                     assert page.locator('[data-ctab="export"]').is_visible() and not page.locator('[data-ctab="photo"]').is_visible()
