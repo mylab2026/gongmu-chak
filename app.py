@@ -5542,7 +5542,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.5','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.6','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -5589,8 +5589,12 @@ def history_summary(pid, full=False):
     return {'name':valid_name(project['name']+'-공무착착-정리이력.txt'),'text':'\n'.join(lines)+'\n'}
 
 
-CONTRACTOR_WORDS=re.compile(r'시공사|시공업체|시공자|도급사|도급업체|건설사|현장대리인')
+CONTRACTOR_WORDS=re.compile(r'시공사|시공업체|시공자|도급|건설사|현장대리인')  # 2026-11-29 LIM: '도급공사 공문'도 같은 범위
 CONTRACTOR_LETTER_FOLDERS=re.compile(r'기타\s*공문|공문|착공계|준공계|지출\s*서류|기성|설계\s*변경|승인\s*요청|하도급')
+
+
+NOT_LETTER={'.xlsx','.xls','.xlsm','.csv','.pptx','.ppt','.dwg','.dxf','.mp4','.mov','.avi','.zip','.7z','.alz','.egg','.skp','.ifc','.rvt'}
+IMAGE_SUFFIXES={'.jpg','.jpeg','.png','.heic','.gif','.bmp','.tif','.tiff','.webp'}
 
 
 def contractor_letter_scope(project, conditions):
@@ -5620,9 +5624,13 @@ def run_collection(pid,cid,group_contracts=True):
         scoped=[f for f in files if f['relative'].startswith(prefixes)]
         files=scoped or files
         scope=scope if scoped else None
+    letters=requires_official_structure(c)
     for file in files:
         relative=file['relative'];suffix=Path(file['name']).suffix.lower()
         if relative.startswith(EXPORT_DIR+'/') or suffix=='.lnk':continue
+        # 2026-11-29 LIM: 공문 찾기가 너무 오래 걸림 — 엑셀·발표자료·도면·동영상·압축은 공문일 수 없어 AI에게 보내지 않는다.
+        # 사진은 공문 칸(범위) 안이거나 이름에 '공문'이 있을 때만(스캔한 공문일 수 있음).
+        if letters and (suffix in NOT_LETTER or (suffix in IMAGE_SUFFIXES and not scope and '공문' not in file['name'])):continue
         if c.get('semanticQuery') and suffix not in set(doctext.TEXT_TYPES)|PHOTO_EXT|{'.zip'}:continue
         if c.get('types')==['사진'] and suffix not in PHOTO_EXT:continue
         fp=f"{file['size']}:{file['mtime']}";record=texts.get(relative) or {}
@@ -6342,7 +6350,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.5-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.6-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':
