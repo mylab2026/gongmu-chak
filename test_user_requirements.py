@@ -827,4 +827,31 @@ class UndoIntoRestoredFolder(unittest.TestCase):
         self.assertIn('되돌린 자료',app.dispatch('/history-runs',{'id':again['id']})[0]['undoFolder'])
 
 
+class FolderPreviewInStep4(unittest.TestCase):
+    """2026-11-29 LIM: 4단계에서 표준 폴더에 이미 들어 있는 파일을 보여 준다(이번 정리로 들어갈 파일은 화면이 정리안에서 그린다)."""
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.base=Path(self.temp.name)
+        self.root=self.base/'사업';self.root.mkdir();data=self.base/'data';data.mkdir()
+        self.patcher=patch.object(app,'DATA',data);self.patcher.start()
+        self.gateway=patch.object(app,'gateway',side_effect=AssertionError('no AI in tests'));self.gateway.start()
+        app.SELECTIONS.clear();app.PLANS.clear();app.SELECTIONS['peek']=str(self.root)
+        tree=[{'label':app.INBOX},{'label':'6 안전보건대장','children':[{'label':'1 기본안전보건대장'},{'label':'2 설계안전보건대장'}]}]
+        self.project=app.save_project({'selection':'peek','name':'미리보기','tree':tree},False)
+        for rel in ('6 안전보건대장/1 기본안전보건대장/A 251216 보완/대장.hwp','6 안전보건대장/1 기본안전보건대장/바로가기.lnk','6 안전보건대장/2 설계안전보건대장/설계 대장.pdf'):
+            q=self.root/rel;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(b'x')
+        (self.root/app.INBOX).mkdir(exist_ok=True);(self.root/app.INBOX/'새 대장.hwp').write_bytes(b'n')
+
+    def tearDown(self):self.gateway.stop();self.patcher.stop();self.temp.cleanup()
+
+    def test_existing_files_under_a_standard_folder_are_listed_read_only(self):
+        plan=app.make_plan(self.project['id'],True)
+        before=sorted(p.as_posix() for p in self.root.rglob('*'))
+        r=app.dispatch('/folder-preview',{'plan':plan['id'],'folder':'6 안전보건대장'})
+        self.assertEqual(r['existing'],['6 안전보건대장/1 기본안전보건대장/A 251216 보완/대장.hwp','6 안전보건대장/2 설계안전보건대장/설계 대장.pdf'])
+        self.assertFalse(r['truncated'])
+        self.assertEqual(sorted(p.as_posix() for p in self.root.rglob('*')),before)  # 읽기만
+        with self.assertRaises(ValueError):
+            app.dispatch('/folder-preview',{'plan':plan['id'],'folder':'../밖'})
+
+
 if __name__=='__main__':unittest.main()

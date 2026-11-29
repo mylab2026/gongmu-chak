@@ -192,6 +192,13 @@ def main():
                     plan_id=page.evaluate('S.plan.id');page.locator('#wizardBack').click();expect(page.locator('#treeStep')).to_be_visible()
                     page.locator('#treeNext').click();expect(page.locator('#reviewStep')).to_be_visible();assert page.evaluate('S.plan.id')==plan_id
                     result['back_and_unchanged_return_preserve_plan']=True
+                    # 2026-11-29 LIM: 4단계에서 표준 폴더에 정리 후 무엇이 들어가는지(모든 원래 폴더에서 오는 파일 + 이미 있는 파일) 본다.
+                    peek=page.locator('.map-peek:not(.empty)').first;peek.wait_for(state='attached');peek.scroll_into_view_if_needed();peek.click()
+                    panel=page.locator('#mapPeek');expect(panel).to_be_visible();expect(panel).to_contain_text('정리 후 모습');expect(panel).to_contain_text('이번에 들어감')
+                    expect(panel).not_to_contain_text('확인 중')
+                    page.screenshot(path=str(output/'05b-folder-peek.png'),full_page=True)
+                    result['step4_folder_peek']=panel.inner_text()[:300]
+                    page.locator('#mapPeekClose').click();expect(panel).to_be_hidden()
                     # 폴더 구조의 '계약 추가': 종류별 표준 하위 폴더가 딸린 계약 가지(화면 상태만 확인하고 원래대로 돌린다).
                     added=page.evaluate("""()=>{const saved=structuredClone(S.tree);try{const stage=S.tree.findIndex(n=>/시공단계/.test(n.label));
                       const s=addContractBranch(stage,'service','디자인 감리'),m=addContractBranch(stage,'material','미디어월'),c=addContractBranch(stage,'construction','');
@@ -302,10 +309,16 @@ def main():
                     # 아래 이동 결과 검사가 파일 순서(OS)에 따라 실패했다(2026-11-27 로컬 Linux에서 재현).
                     clicked=page.evaluate("""async()=>{const row=S.plan.rows.find(r=>!r.done&&r.destination&&r.method!=='manual'&&!r.folderGroup&&!r.keepSub);const original=row.destination;
                       MapReview.group=parentFolder(row);mapFocusFile(row.id);await new Promise(r=>requestAnimationFrame(()=>r()));
-                      const pick=$('#mapTargets').classList.contains('pick-mode'),hint=$('#mapCaption').innerText.includes('폴더를 누르면');
-                      const target=$$('[data-map-target]').find(b=>S.plan.paths.includes(b.dataset.mapTarget)&&b.dataset.mapTarget!==original);const dest=target.dataset.mapTarget;
+                      // 2026-11-29 LIM: '연결 바꾸기'가 꺼져 있으면 폴더를 눌러도 화살표는 그대로이고 정리 후 모습만 보인다.
+                      const viewHint=$('#mapCaption').innerText.includes('화살표는 그대로'),viewPick=$('#mapTargets').classList.contains('pick-mode');
+                      let target=$$('[data-map-target]').find(b=>S.plan.paths.includes(b.dataset.mapTarget)&&b.dataset.mapTarget!==original);const dest=target.dataset.mapTarget;
+                      target.click();await new Promise(r=>setTimeout(r,300));const kept=row.destination===original,peek=!$('#mapPeek').hidden&&MapReview.peek===dest;
+                      MapReview.peek=null;$('#mapEditToggle').click();await new Promise(r=>requestAnimationFrame(()=>r()));
+                      const toggled=$('#mapEditToggle').getAttribute('aria-pressed')==='true',pick=$('#mapTargets').classList.contains('pick-mode'),hint=$('#mapCaption').innerText.includes('폴더를 누르면');
+                      target=$$('[data-map-target]').find(b=>b.dataset.mapTarget===dest);
                       target.click();for(let i=0;i<50&&row.destination!==dest;i++)await new Promise(r=>setTimeout(r,100));const moved=row.destination===dest;
-                      await changeRoute(row.id,original);return {pick,hint,moved,restored:row.destination===original};}""")
+                      await changeRoute(row.id,original);return {viewHint,viewPick,kept,peek,toggled,pick,hint,moved,restored:row.destination===original};}""")
+                    assert clicked['viewHint'] and not clicked['viewPick'] and clicked['kept'] and clicked['peek'] and clicked['toggled'], clicked
                     assert clicked['pick'] and clicked['hint'] and clicked['moved'] and clicked['restored'], clicked
                     result['click_file_then_folder_routes']=clicked
                     # 2026-11-25: 연결도에서 '보류' 고르기(파일 누른 뒤 보류 칸 누르기)와 펼친 폴더 '전체 선택'. 확인 후 원래대로 돌린다.
@@ -317,6 +330,7 @@ def main():
                       return {pick,held,restored:row.destination===original,count,selected,cleared};}""")
                     assert held_pick['pick'] and held_pick['held'] and held_pick['restored'] and held_pick['selected']==held_pick['count']>0 and held_pick['cleared']==0, held_pick
                     result['hold_pick_and_select_all']=held_pick
+                    page.evaluate("()=>{MapReview.editMode=false;renderReview();}")
                     # 3차 6번: 새 폴더 제안 카드(규칙·AI 제안). 만들기는 서버 검사(test_round3)에서 확인한다.
                     suggested=page.evaluate("""()=>{const row=S.plan.rows.find(r=>!r.done&&r.method!=='manual');const parent=S.plan.paths[0];row.folderSuggestion={parent,name:'내부검토',reason:'가상 근거'};
                       try{renderReview();const box=$('#folderSuggest');return {shown:!box.hidden,text:box.innerText,make:!!document.querySelector('[data-suggest-make]')};}

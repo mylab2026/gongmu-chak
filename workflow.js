@@ -565,9 +565,10 @@ async function holdRows(ids){ids=[...new Set(ids)].filter(id=>S.plan.rows.some(r
   $('#routeHelp').textContent=result.rows.length+'개 파일을 보류로 정했습니다. 파일 이동 실행 때 정리할 문서 모음으로 옮깁니다.';renderReview(true);}
  catch(e){error(e.message);drawMapEdges();}}
 function pickedOr(id){const picked=S.plan.rows.filter(r=>S.selected.has(r.id)&&!r.done).map(r=>r.id);return picked.length>1&&picked.includes(id)?picked:[id];}
-function bindHoldTarget(){const hold=$('#mapHold');if(!hold)return;const file=S.plan.rows.find(r=>r.id===MapReview.file&&!r.done);hold.classList.toggle('hold-pick',Boolean(file));
+function mapCanEdit(){return Boolean(MapReview.editMode||MapReview.retargeting);}
+function bindHoldTarget(){const hold=$('#mapHold');if(!hold)return;const file=mapCanEdit()&&S.plan.rows.find(r=>r.id===MapReview.file&&!r.done);hold.classList.toggle('hold-pick',Boolean(file));
  hold.title=file?'누르면 고른 파일을 보류(정리할 문서 모음으로)로 정합니다':'파일이나 폴더를 여기에 놓으면 보류(정리할 문서 모음으로)로 정합니다';
- hold.onclick=()=>{const f=S.plan.rows.find(r=>r.id===MapReview.file&&!r.done);if(f)holdRows(pickedOr(f.id));};
+ hold.onclick=()=>{if(!mapCanEdit())return;const f=S.plan.rows.find(r=>r.id===MapReview.file&&!r.done);if(f)holdRows(pickedOr(f.id));};
  hold.ondragover=e=>{if(MapReview.dragging){e.preventDefault?.();if(e.dataTransfer)e.dataTransfer.dropEffect='move';hold.classList.add('drop-target');}};hold.ondragleave=()=>hold.classList.remove('drop-target');
  hold.ondrop=e=>{e.preventDefault?.();hold.classList.remove('drop-target');const id=MapReview.dragging;MapReview.dragging=null;if(!id)return;
   if(id.startsWith('group:'))holdRows(folderRows(id.slice(6)).map(r=>r.id));else holdRows(pickedOr(id));};}
@@ -576,9 +577,9 @@ function bindSelectAll(){const bar=$('.map-group-actions');if(!bar||!bar.insertA
  const all=rows.every(r=>S.selected.has(r.id));bar.insertAdjacentHTML('afterbegin','<label class="map-select-all"><input type="checkbox" id="mapSelectAllBox"'+(all?' checked':'')+'> 전체 선택</label>');
  const box=$('#mapSelectAllBox');box.indeterminate=!all&&rows.some(r=>S.selected.has(r.id));
  box.onchange=()=>{for(const r of rows)box.checked?S.selected.add(r.id):S.selected.delete(r.id);if(rows[0]&&!MapReview.file)MapReview.file=rows[0].id;renderReview();
-  $('#routeHelp').textContent=box.checked?rows.length+'개 파일을 선택했습니다. 오른쪽 폴더를 누르면 함께 옮기고, 아래 보류 칸을 누르면 함께 보류합니다.':'선택을 해제했습니다.';};}
-function renderPickHint(){const file=S.plan.rows.find(r=>r.id===MapReview.file&&!r.done),pane=$('#mapTargets');pane?.classList?.toggle('pick-mode',Boolean(file));
- const caption=$('#mapCaption');if(file&&caption?.insertAdjacentHTML&&!caption.querySelector?.('.map-pick-hint'))caption.insertAdjacentHTML('beforeend','<span class="map-pick-hint">오른쪽 새 폴더 구조에서 폴더를 누르면 그 폴더로 화살표가 바로 연결됩니다. 체크한 파일이 있으면 함께 옮깁니다.</span>');}
+  $('#routeHelp').textContent=box.checked?rows.length+'개 파일을 선택했습니다. '+(mapCanEdit()?'오른쪽 폴더를 누르면 함께 옮기고, 아래 보류 칸을 누르면 함께 보류합니다.':'옮기려면 위 ‘연결 바꾸기’를 켜고 오른쪽 폴더나 보류 칸을 누르세요.'):'선택을 해제했습니다.';};}
+function renderPickHint(){const file=S.plan.rows.find(r=>r.id===MapReview.file&&!r.done),pane=$('#mapTargets'),edit=mapCanEdit();pane?.classList?.toggle('pick-mode',Boolean(file&&edit));
+ const caption=$('#mapCaption');if(file&&caption?.insertAdjacentHTML&&!caption.querySelector?.('.map-pick-hint'))caption.insertAdjacentHTML('beforeend','<span class="map-pick-hint">'+(edit?'연결 바꾸기 켜짐 · 오른쪽 새 폴더 구조에서 폴더를 누르면 그 폴더로 화살표가 바로 연결됩니다. 체크한 파일이 있으면 함께 옮깁니다.':'오른쪽 폴더를 누르면 정리 후 모습만 보여 주고 화살표는 그대로입니다. 목적지를 바꾸려면 위 ‘연결 바꾸기’를 켜거나 파일을 폴더로 끌어다 놓으세요.')+'</span>');}
 const round3RenderReview=renderReview;renderReview=function(...args){const r=round3RenderReview(...args);if(S.plan&&!$('#reviewStep').hidden){try{renderStageChips();bindFolderDrag();bindSelectAll();renderFolderSuggest();renderPickHint();bindHoldTarget();}catch(e){console.error(e);}}return r;};
 
 // 10. 분류 못한 파일이 많으면 보류가 가장 많은 폴더 3곳을 묻고, 답을 반영해 AI 분류를 다시 돌린다(자동 2회까지). 'AI 다시 분류'는 질문 1회 후 분류.
