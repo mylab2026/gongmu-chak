@@ -887,17 +887,19 @@ class ChatbotQuestionCarriesHistory(unittest.TestCase):
         self.assertTrue(chat.startswith('회의록.hwpx 어디로 갔어?'))
         # 2026-11-29 LIM: 폴더별 개수만으로는 위치를 알 수 없다 → 회차마다 [옮긴 폴더] 아래 '파일 이름 ← 원래 폴더'를 모두.
         self.assertIn('[이 사업의 문서 정리 이력]',chat);self.assertIn('\n1) ',chat);self.assertIn('되돌림: 이 회차 파일은 지금 0 정리할 문서 모음/되돌린 자료_',chat)
-        self.assertIn('   [4 시공단계/6 회의 및 협의기록]\n   - 회의록 초안.hwpx ← 자료\n   - 회의록.hwpx ← 자료',chat)
-        self.assertIn('   [4 시공단계/11 사진]\n   - 현장 사진.jpg ← 자료',chat)
+        # 63동(3,928개): 챗봇이 문서 위치를 알도록 같은 '원래 폴더 → 옮긴 폴더' 짝끼리 묶어 파일 이름을 모두 적는다.
+        self.assertIn('   [자료 → 4 시공단계/6 회의 및 협의기록] 2개: ',chat);self.assertIn('회의록 초안.hwpx',chat)
+        self.assertIn('   [자료 → 4 시공단계/11 사진] 1개: 현장 사진.jpg',chat)
         self.assertLess(chat.index('[질문과 관련된 파일 기록]\n- 회의록.hwpx'),chat.index('[이 사업의 문서 정리 이력]'))
         self.assertNotIn('[현재 파일 위치]',chat);self.assertNotIn('[현재 폴더 구조]',chat);self.assertNotIn(str(self.root),chat)
 
     def test_long_history_is_cut_with_a_note(self):
         plan=app.make_plan(self.project['id'],False)
-        app.execute_all(plan['id'],[{'id':r['id'],'destination':'4 시공단계/11 사진'} for r in plan['rows']])
-        with patch.object(app,'SUPPORT_FILE_LINES',2):
+        app.execute_all(plan['id'],[{'id':r['id'],'destination':'4 시공단계/11 사진' if r['name'].endswith('.jpg') else '4 시공단계/6 회의 및 협의기록'} for r in plan['rows']])
+        with patch.object(app,'SUPPORT_CHARS',260):
             chat=app.dispatch('/support-report',{'id':self.project['id'],'category':'기타','question':'정리 결과 알려줘','error':'','screen':'','blocked':'','includeState':False})['chatText']
-        self.assertEqual(chat.count('   - '),2);self.assertIn('이후 파일은 생략했습니다',chat)
+        self.assertIn('개수만 적거나 생략했습니다',chat)
+        self.assertIn('   [자료 → 4 시공단계/11 사진] 1개',chat)  # 넘치는 짝도 개수는 남긴다
 
     def test_undo_question_gets_how_to_and_which_run_can_be_undone(self):
         # 2026-11-29 LIM: '되돌리고 싶다'고 물었더니 챗봇이 이해하지 못했다 → 방법과 회차별 되돌릴 수 있는지를 함께 붙인다.
@@ -912,6 +914,20 @@ class ChatbotQuestionCarriesHistory(unittest.TestCase):
         self.assertIn('되돌리려면 뒤 회차부터 먼저 되돌려야 함',first);self.assertIn('지금 되돌릴 수 있음(가장 최근 회차)',second)
         plain=app.dispatch('/support-report',{'id':self.project['id'],'category':'찾기·모아보기','question':'회의록 어디 있어?','error':'','screen':'','blocked':'','includeState':False})['chatText']
         self.assertNotIn('[공무착착 되돌리기 방법]',plain)
+
+    def test_big_history_is_folder_pairs_and_the_asked_stage_comes_first(self):
+        # 2026-11-29 LIM 63동: '시공단계 되돌리고 싶어' — 파일 1,500줄에서 잘려 시공단계가 아예 없었다.
+        for n in range(30):
+            q=self.root/('설계/도면 %02d'%n)/('a%02d.dwg'%n);q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(b'd')
+        for n in range(3):
+            q=self.root/'시공단계 자료/공문'/('공문%d.pdf'%n);q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(b'c')
+        plan=app.make_plan(self.project['id'],False)
+        app.execute_all(plan['id'],[{'id':r['id'],'destination':'4 시공단계/6 회의 및 협의기록' if '시공단계' in r['relative'] else '4 시공단계/11 사진'} for r in plan['rows']])
+        chat=app.dispatch('/support-report',{'id':self.project['id'],'category':'되돌리기','question':'공문 되돌리고 싶어','error':'','screen':'','blocked':'','includeState':False})['chatText']
+        body=chat[chat.index('\n1) '):]
+        self.assertTrue(body.split('\n')[2].startswith('   [시공단계 자료/공문 → 4 시공단계/6 회의 및 협의기록] 3개: 공문0.pdf | 공문1.pdf | 공문2.pdf'),body)
+        for n in range(30):self.assertIn('a%02d.dwg'%n,chat)  # 다른 폴더의 파일 이름도 모두 전달
+        self.assertIn('날짜·시각(회차) 단위로만 됩니다. 한 회차 안에서 일부 단계·폴더만 골라 되돌리는 기능은 아직 없으니',chat)
 
     def test_no_project_means_no_history(self):
         report=app.dispatch('/support-report',{'id':'','category':'설치·실행','question':'설치가 안 돼요','error':'','screen':'','blocked':'','includeState':False})

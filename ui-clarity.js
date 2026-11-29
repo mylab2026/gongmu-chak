@@ -301,7 +301,9 @@ updateSide=function(){baseUpdateSide();const inCollection=!$('#collection').hidd
    SNU AI Chat 공무착착 챗봇을 ?prefill= 로 열어 입력칸에 채운다. 보내기는 챗봇에서 사용자가 직접 누른다.
    사업 파일 목록·이력(상담자료 전체)은 주소에 담지 않고 ‘질문 복사하기’나 클립보드로만 전달한다. */
 const support=$('#chatbotSupport');
-const CHATBOT_URL='https://aichat.snu.ac.kr/dashboard/chat/33601',CHAT_URL_LIMIT=6000;
+/* 2026-11-29 학내 챗봇 실측: 로그인한 상태에서만 ?prefill= 이 입력칸에 들어가고(로그인·2단계 인증을 거치면 사라짐),
+   주소가 약 14,000자(한글 약 1,600자)를 넘으면 서버가 431/400으로 거절한다. 쿠키 몫을 남겨 8,000자까지만 쓴다. */
+const CHATBOT_URL='https://aichat.snu.ac.kr/dashboard/chat/33601',CHAT_URL_LIMIT=8000;
 /* 챗봇 주소 + ?prefill=내용. 주소가 너무 길면(서버가 거절할 수 있음) 빈 문자열. ?q= 는 바로 보내므로 쓰지 않는다. */
 const prefillUrl=(base,text)=>{try{const u=new URL(base);if(u.protocol!=='https:')return '';u.searchParams.delete('q');u.searchParams.set('prefill',text);return u.href.length<=CHAT_URL_LIMIT?u.href:'';}catch(e){return '';}};
 window.gongmuPrefillUrl=prefillUrl;
@@ -331,7 +333,7 @@ if(support){
  q.after(actions);$('#supportMessage').remove();actions.after(Object.assign(document.createElement('p'),{id:'supportMessage',role:'status'}));$('#supportMessage').style.whiteSpace='pre-wrap';
  iconize($('#supportAsk'),'help');
  const confirmBox=document.createElement('div');confirmBox.id='supportConfirm';confirmBox.hidden=true;
- confirmBox.innerHTML='<p><b>챗봇 입력칸에 아래 내용이 채워집니다.</b> 고칠 부분은 고친 뒤 ‘확인하고 챗봇 열기’를 누르세요. 아직 보내지 않으며, 챗봇에서 보내기를 눌러야 전송됩니다.</p><label for="supportBrief" style="position:absolute;left:-9999px">챗봇에 채울 내용</label><textarea id="supportBrief" maxlength="20000" rows="14"></textarea><div class="chat-actions"><button class="primary" id="supportSend">확인하고 챗봇 열기</button><button id="supportCancel">취소</button></div>';
+ confirmBox.innerHTML='<p><b>챗봇 입력칸에 아래 내용이 채워집니다.</b> 고칠 부분은 고친 뒤 ‘복사하고 챗봇 열기’를 누르세요. 아직 보내지 않으며, 챗봇에서 보내기를 눌러야 전송됩니다.</p><label for="supportBrief" style="position:absolute;left:-9999px">챗봇에 채울 내용</label><textarea id="supportBrief" rows="14"></textarea><div class="chat-actions"><button class="primary" id="supportSend">복사하고 챗봇 열기</button><button id="supportRecopy" hidden>다시 복사</button><button id="supportCancel">취소</button></div>';
  const more=document.createElement('details');more.id='supportMore';more.innerHTML='<summary>자세히 · 문의 종류, 오류 문구, 챗봇 주소</summary>';
  const review=document.createElement('details');review.id='supportReview';review.innerHTML='<summary>보낼 내용 확인 · 내려받기</summary>';
  $('#supportMessage').after(confirmBox,more,review);
@@ -377,20 +379,26 @@ if(support){
  };
  const copy=async text=>{try{await navigator.clipboard.writeText(text);return true;}catch(e){return false;}};
  $('#supportAsk').onclick=async()=>{
-  confirmBox.hidden=true;if(!await prepare())return;
+  confirmBox.hidden=true;$('#supportRecopy').hidden=true;if(!await prepare())return;
   const report=support.supportReport;$('#supportBrief').value=report?.chatText||report?.brief||q.value.trim();confirmBox.hidden=false;$('#supportBrief').focus({preventScroll:true});$('#supportBrief').setSelectionRange?.(0,0);$('#supportBrief').scrollTop=0;
-  $('#supportMessage').textContent=$('#supportProject').value?'질문 밑에 이 사업의 문서 정리 이력을 자동으로 붙였습니다. 고칠 부분이 있으면 고친 뒤 ‘확인하고 챗봇 열기’를 누르세요.':'사업을 고르지 않아 정리 이력은 붙이지 않았습니다. 사업 문의라면 위에서 사업을 고르세요.';
+  $('#supportMessage').textContent=$('#supportProject').value?'질문 밑에 이 사업의 문서 정리 이력을 자동으로 붙였습니다. 고칠 부분이 있으면 고친 뒤 ‘복사하고 챗봇 열기’를 누르세요.':'사업을 고르지 않아 정리 이력은 붙이지 않았습니다. 사업 문의라면 위에서 사업을 고르세요.';
  };
  $('#supportCancel').onclick=()=>{confirmBox.hidden=true;$('#supportMessage').textContent='';$('#supportAsk').focus();};
+ /* 2026-11-29 LIM: 학내 챗봇으로 넘어갔더니 질문 칸이 비어 있었다. 복사와 새 창 열기가 겹치면 복사가 막히고,
+    로그인 화면을 거치면 주소로 넘긴 내용도 사라진다 → 복사를 먼저 끝내고 창을 연다. 붙여넣기는 22만 자도 들어간다(실측). */
  $('#supportSend').onclick=async()=>{
   const brief=$('#supportBrief').value.trim();if(!brief){$('#supportBrief').focus();return;}
   const url=prefillUrl(chatBase(),brief);
-  // 같은 내용을 늘 클립보드에도 둔다. 이력이 길어 주소에 다 담지 못하면 빈 입력칸으로 열고 Ctrl+V 한 번으로 넣게 한다.
-  const copying=copy(brief);openChat(url||undefined);const copied=await copying;confirmBox.hidden=true;
-  if(url)$('#supportMessage').textContent='챗봇 창을 열고 입력칸에 질문과 정리 이력을 채웠습니다. 확인하고 챗봇에서 보내기를 누르세요.'+(copied?'\n로그인 화면이 나와 내용이 사라지면 입력칸에서 Ctrl+V를 누르세요(같은 내용을 복사해 두었습니다).':'');
-  else $('#supportMessage').textContent=copied?'정리 이력이 길어 입력칸에 바로 채우지 못했습니다. 챗봇 입력칸을 누르고 Ctrl+V 한 번이면 질문과 정리 이력이 함께 들어갑니다.':'정리 이력이 길어 입력칸에 바로 채우지 못했고 자동 복사도 막혔습니다. 위 내용을 선택해 Ctrl+C로 복사한 뒤 챗봇 입력칸에 붙여넣으세요.';
-  if(!url&&!copied){confirmBox.hidden=false;$('#supportBrief').select();}
+  const copied=await copy(brief);
+  openChat(url||undefined);
+  $('#supportRecopy').hidden=false;
+  if(copied)$('#supportMessage').textContent=(url?'챗봇 창을 열고 입력칸에 질문과 정리 이력을 채웠습니다. 확인하고 챗봇에서 보내기를 누르세요.\n로그인 화면을 거쳐 입력칸이 비어 있으면, 입력칸을 누르고 Ctrl+V 한 번이면 됩니다(같은 내용을 복사해 두었습니다).'
+   :'질문과 정리 이력 전체('+brief.length.toLocaleString()+'자)를 복사했습니다.\n챗봇 입력칸을 누르고 Ctrl+V를 누르세요. 다 들어가면 챗봇에서 보내기를 누르면 됩니다.')+'\n붙여넣기 전에 다른 것을 복사했다면 ‘다시 복사’를 누르세요.';
+  else{$('#supportMessage').textContent='자동 복사가 막혔습니다. 아래 내용이 선택되어 있으니 Ctrl+C로 복사한 뒤 챗봇 입력칸에 Ctrl+V로 붙여넣으세요.';$('#supportBrief').focus();$('#supportBrief').select();}
  };
+ $('#supportRecopy').onclick=async()=>{const brief=$('#supportBrief').value.trim();
+  if(await copy(brief))$('#supportMessage').textContent='다시 복사했습니다. 챗봇 입력칸을 누르고 Ctrl+V를 누르세요.';
+  else{$('#supportBrief').focus();$('#supportBrief').select();$('#supportMessage').textContent='자동 복사가 막혔습니다. 선택된 내용을 Ctrl+C로 복사해 주세요.';}};
  $('#supportQuick').onclick=async()=>{
   confirmBox.hidden=true;if(!await prepare())return;
   if(await copy($('#supportText').value)){$('#supportMessage').textContent='복사했습니다. 공무착착 챗봇 창에 붙여넣으세요(Ctrl+V).';openChat();}

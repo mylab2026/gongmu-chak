@@ -20,6 +20,7 @@ import stat as statmod
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import zipfile
 import shutil
 import subprocess
 import sys
@@ -1629,6 +1630,34 @@ def download_path(pid, relative):
     if not path.is_file() or path.is_symlink():
         fail('파일이 없습니다. 이동됐을 수 있으니 색인을 새로 고쳐주세요.')
     return path
+
+
+DOWNLOAD_MANY_LIMIT = 500
+
+
+def download_zip(pid, relatives):
+    """2026-11-29 LIM: 찾은 파일 중 체크한 것을 한꺼번에 내려받기. 사업 폴더 안 파일만, 원본은 그대로 두고 사본을 ZIP으로 묶는다.
+    ZIP 안에는 사업 폴더 기준 경로를 그대로 둔다(같은 이름 파일이 겹치지 않고 어디 있던 파일인지 보이게)."""
+    if not isinstance(relatives, list) or not relatives:
+        fail('내려받을 파일을 체크해주세요.')
+    relatives = list(dict.fromkeys(str(r) for r in relatives))
+    if len(relatives) > DOWNLOAD_MANY_LIMIT:
+        fail('한 번에 ' + str(DOWNLOAD_MANY_LIMIT) + '개까지 내려받을 수 있습니다. 나눠서 내려받아 주세요.')
+    paths = [(relative, download_path(pid, relative)) for relative in relatives]
+    folder = DATA / 'downloads'
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob('*.zip'):
+        try:
+            if time.time() - old.stat().st_mtime > 3600:
+                old.unlink()
+        except OSError:
+            pass
+    stamp = datetime.datetime.now().strftime('%y%m%d_%H%M%S')
+    target = folder / ('공무착착_선택파일_' + stamp + '_' + secrets.token_hex(3) + '.zip')
+    with zipfile.ZipFile(target, 'w', zipfile.ZIP_STORED, allowZip64=True) as archive:
+        for relative, path in paths:
+            archive.write(path, PurePosixPath(relative).as_posix())
+    return target
 
 
 def open_location(pid, relative, reveal=True):
@@ -5785,7 +5814,9 @@ def history_archive(pid):
     return result
 
 
-SUPPORT_FILE_LINES=1500
+# 2026-11-29 학내 챗봇(SNU AI Chat) 실측: 붙여넣기 22만 자도 입력칸에 그대로 들어가고, 가짜 3,928개(12만 자)를 보내자
+# 마지막 파일·개수를 모두 맞혔으며 사용량 표시 9%. → 이동 경로를 파일 이름까지 모두 붙이고, 30만 자를 넘으면 뒤는 개수로 줄인다.
+SUPPORT_CHARS=300000
 SUPPORT_STOP=re.compile(r'(?:은|는|이|가|을|를|에|에서|으로|로|도|만|과|와|의|요|이요|인데|는데|해줘|줘|어디|있어|없어|갔어|갔는지|됐어|됐는지)$')
 
 
@@ -5819,8 +5850,8 @@ def support_history(pid, question=''):
             related.append((score,len(related),line))
     related=[line for _,_,line in sorted(related,key=lambda x:(-x[0][0],-x[0][1],x[1]))[:12]]
     # 이 사업의 문서 정리 이력 전체(오래된 회차부터). 2026-11-29 LIM: 폴더별 개수만으로는 챗봇이 문서 위치를 알 수 없다.
-    # 회차마다 옮긴 폴더별로 '파일 이름 ← 원래 폴더'를 모두 적는다(보류는 정리할 문서 모음으로). 너무 많으면 뒤를 줄인다.
-    timeline=[];budget=SUPPORT_FILE_LINES
+    # 회차마다 '[원래 폴더 → 옮긴 폴더] N개: 파일 이름들'을 모두 적는다(보류는 정리할 문서 모음으로). 너무 많으면 뒤를 개수로 줄인다.
+    timeline=[];budget=SUPPORT_CHARS;cut=False
     states=history_runs(pid);undoable={r['id'] for r in states if r['canUndo']};waiting={r['id'] for r in states if r['waitNewer']}
     for number,journal in enumerate(reversed(run_journals(pid)),1):
         entries=[e for e in journal.get('entries',[]) if e.get('kind')!='directory' and e.get('status') in ('moved','restored','undo-blocked')]
@@ -5834,24 +5865,34 @@ def support_history(pid, question=''):
         elif journal['id'] in waiting:
             head+=' · 되돌리려면 뒤 회차부터 먼저 되돌려야 함'
         timeline.append(head)
-        groups=collections.OrderedDict()
-        for e in sorted(entries,key=lambda e:e.get('destination') or ''):
-            groups.setdefault(str(PurePosixPath(e['destination']).parent),[]).append(e)
-        if holds:
-            groups['보류 → 정리할 문서 모음']=holds
-        for folder,items in groups.items():
-            if budget<=0:
-                break
-            timeline.append('   ['+folder+']')
-            for e in items:
-                if budget<=0:
-                    break
-                source=PurePosixPath(e.get('source') or '')
-                timeline.append('   - '+PurePosixPath(e.get('destination') or source).name+' ← '+(str(source.parent) if str(source.parent) not in ('.','') else '(사업 폴더 맨 위)'))
-                budget-=1
-        if budget<=0:
-            timeline.append('   ※ 기록이 많아 이후 파일은 생략했습니다. 필요하면 파일 이름으로 다시 물어보세요.')
-            break
+        stages=collections.Counter(PurePosixPath(e['destination']).parts[0] for e in entries if e.get('destination'))
+        if len(stages)>1:
+            timeline.append('   대분류별: '+', '.join(k+' '+str(v)+'개' for k,v in sorted(stages.items())))
+        # 2026-11-29 LIM(63동 3,928개): '챗봇에 이동경로가 다 전달 안 되면 어찌 도와주겠어' → 같은 '원래 폴더 → 옮긴 폴더' 짝끼리 묶어
+        # 파일 이름을 모두 적는다(경로 반복을 없애 길이를 절반 이하로). 질문 단어가 들어간 짝을 먼저. 너무 길면 남은 짝은 개수로만.
+        pairs=collections.OrderedDict()
+        for e in entries:
+            source=PurePosixPath(e.get('source') or '')
+            key=(str(source.parent) if str(source.parent) not in ('.','') else '(사업 폴더 맨 위)', str(PurePosixPath(e['destination']).parent) if e.get('destination') else '')
+            pairs.setdefault(key,[]).append(PurePosixPath(e.get('destination') or source).name)
+        for e in holds:
+            source=PurePosixPath(e.get('source') or '')
+            pairs.setdefault((str(source.parent) if str(source.parent) not in ('.','') else '(사업 폴더 맨 위)','보류 → 정리할 문서 모음'),[]).append(source.name)
+        hit=lambda key:any(w in (key[0]+' '+key[1]).lower() for w in words)
+        ordered=sorted(pairs.items(),key=lambda kv:(not hit(kv[0]),kv[0][1],kv[0][0]))
+        for (src,dst),names in ordered:
+            full='   ['+src+' → '+(dst or '보류')+'] '+str(len(names))+'개: '+' | '.join(sorted(names))
+            short='   ['+src+' → '+(dst or '보류')+'] '+str(len(names))+'개'
+            line=full if len(full)<=budget else short
+            if len(line)>budget:
+                cut=True;break
+            if line is short:
+                cut=True
+            timeline.append(line);budget-=len(line)+1
+        if budget<200:
+            cut=True;break
+    if cut:
+        timeline.append('   ※ 기록이 많아 일부 폴더는 파일 이름 없이 개수만 적거나 생략했습니다. 필요하면 폴더나 파일 이름을 넣어 다시 물어보세요(그 부분을 먼저 보여 줍니다).')
     return {'runs':runs,'related':related,'timeline':timeline,'project':project['name']}
 
 
@@ -5864,7 +5905,7 @@ def history_summary(pid, full=False):
         item=read_json(path,{})
         if item.get('projectId')==pid:journals.append(item)
     journals.sort(key=lambda j:j.get('at',''),reverse=True)
-    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.10','사업: '+project['name'],
+    lines=['공무착착 · 스누챗용 문서 정리 이력','생성: '+now(),'프로그램: 0.11.11','사업: '+project['name'],
            '사업 유형: '+str(project.get('type') or '미지정'),'현재 파일: '+str(len(files))+'개','',
            '[챗봇에게 전달할 요청]',
            '아래는 공무착착의 실제 경로·작업 기록이다. 문서 본문을 읽은 기록으로 간주하지 말 것.',
@@ -6690,7 +6731,7 @@ def dispatch(action, payload):
         return resolve_staged_contracts(payload.get('ids', []))
     if action == '/status':
         return {'model': read_json(DATA / 'ai.json', {}).get('model', ''), 'configured': (DATA / 'api-key.dpapi').exists(),
-                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.10-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
+                'projects': projects(), 'templates': TEMPLATES, 'version': '0.11.11-test', 'build': chatbot_support.BUILD, 'prefs': prefs(), 'usage': usage_summary()}
     if action == '/prefs':
         return set_prefs(payload)
     if action == '/usage':
@@ -6843,13 +6884,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def send_file(self, path):
+    def send_file(self, path, name=None):
         """찾은 문서 내려받기: 원본은 그대로 두고 내용만 보낸다(이름은 RFC 5987 방식으로)."""
         size = path.stat().st_size
         self.send_response(200)
         self.send_header('Content-Type', 'application/octet-stream')
         self.send_header('Content-Length', str(size))
-        self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(path.name))
+        self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(name or path.name))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.end_headers()
@@ -6892,6 +6933,14 @@ class Handler(BaseHTTPRequestHandler):
             value = json.loads(self.rfile.read(length))
             if self.path == '/download':
                 self.send_file(download_path(value.get('id', ''), value.get('relative', '')))
+                return
+            if self.path == '/download-zip':
+                archive = download_zip(value.get('id', ''), value.get('relatives'))
+                try:
+                    self.send_file(archive, archive.name.rsplit('_', 1)[0] + '.zip')
+                finally:
+                    try:archive.unlink()
+                    except OSError:pass
                 return
             if self.path in UNLOCKED:
                 result = dispatch(self.path, value)
