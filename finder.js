@@ -71,7 +71,7 @@ function renderPickBar(){const bar=$('#finderPickBar');if(!bar)return;const n=Fi
  $('#finderPickDownload').onclick=()=>task('선택한 파일 '+n+'개를 묶는 중…',()=>finderDownloadMany([...Finder.picked.keys()]));}
 function syncPicks(){$$('[data-pick]').forEach(b=>{b.checked=Finder.picked.has(b.dataset.pick);b.closest('.finder-result')?.classList.toggle('picked',b.checked);});renderPickBar();}
 function bindPicks(){$$('[data-pick]').forEach(b=>b.onchange=()=>{b.checked?Finder.picked.set(b.dataset.pick,b.dataset.pickName):Finder.picked.delete(b.dataset.pick);syncPicks();});renderPickBar();}
-async function finderDownloadMany(relatives){let response;try{response=await fetch('/download-zip',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':TOKEN},body:JSON.stringify({id:$('#finderProject').value,relatives})});}catch(e){throw Error('프로그램과 연결이 끊겼습니다. 실행 창을 확인해주세요.');}
+async function finderDownloadMany(relatives,id=$('#finderProject').value){let response;try{response=await fetch('/download-zip',{method:'POST',headers:{'Content-Type':'application/json','X-App-Token':TOKEN},body:JSON.stringify({id,relatives})});}catch(e){throw Error('프로그램과 연결이 끊겼습니다. 실행 창을 확인해주세요.');}
  if(!response.ok){let message='파일을 내려받지 못했습니다.';try{message=(await response.json()).error||message;}catch(e){}throw Error(message);}
  const disposition=response.headers.get('Content-Disposition')||'',m=/filename\*=UTF-8''([^;]+)/.exec(disposition),name=m?decodeURIComponent(m[1]):'공무착착_선택파일.zip';
  const url=URL.createObjectURL(await response.blob());const link=document.createElement('a');link.href=url;link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
