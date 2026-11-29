@@ -6580,7 +6580,9 @@ def dispatch(action, payload):
     if action == '/plan-progress':
         return PROGRESS.get('plan') or {}
     if action == '/plan':
-        return make_plan(payload['id'], bool(payload.get('ongoing')))
+        plan = make_plan(payload['id'], bool(payload.get('ongoing')))
+        # 정리안을 만들며 사업 트리가 늘 수 있다(안전보건대장 대분류 자동 추가). 화면이 최신 트리로 그리도록 함께 보낸다.
+        return {**plan, 'projectTree': get_project(payload['id'])['tree']}
     if action == '/bulk-info':
         return bulk_info(payload['plan'], bool(payload.get('recheck')), bool(payload.get('retry')))
     if action == '/bulk-start':

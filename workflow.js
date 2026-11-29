@@ -368,7 +368,7 @@ function renderUserFolders(){const list=(S.plan&&S.plan.userFolders)||[];const k
  $('#dismissUserFolders').onclick=()=>{userFolderPanel.dataset.dismissed=key;userFolderPanel.hidden=true;userFolderPanel.innerHTML='';};
  $('#registerUserFolders').onclick=()=>{const folders=[...userFolderPanel.querySelectorAll('[data-user-folder]:checked')].map(x=>x.dataset.userFolder);if(!folders.length){error('추가할 폴더를 선택해주세요.','#registerUserFolders');return;}
   task('폴더 구조에 추가 중…',async()=>{await api('/register-folders',{id:S.project.id,folders});await refresh();const fresh=S.status.projects.find(p=>p.id===S.project.id);if(fresh){S.project=fresh;if(fresh.tree)S.tree=fresh.tree;}
-   S.plan=await api('/plan',{id:S.project.id,ongoing:S.plan.ongoing});S.selected.clear();userFolderPanel.dataset.key='';renderReview(true);});};
+   S.plan=await api('/plan',{id:S.project.id,ongoing:S.plan.ongoing});if(S.plan.projectTree){S.project.tree=S.plan.projectTree;S.tree=structuredClone(S.plan.projectTree);delete S.plan.projectTree;}S.selected.clear();userFolderPanel.dataset.key='';renderReview(true);});};
  requestAnimationFrame(()=>userFolderPanel.scrollIntoView?.({block:'center',behavior:'smooth'}));}
 const userFolderStyle=document.createElement('style');userFolderStyle.textContent=`#userFolderPanel{border:2px solid #d93025;background:#fff4f3;border-radius:14px;padding:18px 20px}
 #userFolderPanel .uf-head{display:flex;align-items:center;gap:10px;font-size:1.1em;color:#a4262c}#userFolderPanel .uf-badge{background:#d93025;color:#fff;border-radius:99px;padding:3px 10px;font-size:.8em;font-weight:700}
